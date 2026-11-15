@@ -11,20 +11,45 @@
  * (migration 20261113000300). An abandoned/rejected attempt leaves an unpaid
  * `awaiting_payment` row — archive those by the test email afterwards.
  *
- * Status 2026-11-13: reaches PayPal's guest card form, but PayPal rejected the
- * published test Visas (4032039317984658, 4012000077777777). Use a card from the
- * developer dashboard's Credit Card Generator (country: Philippines) via
- * PAYPAL_SANDBOX_CARD, or pay manually with a sandbox buyer account.
+ * Verified PASSING 2026-11-15 (order paid, archived, labelled, no emails) with a
+ * card from developer.paypal.com/credit-card-number-generator (US Visa) and US
+ * billing — the guest form rejects PayPal's static test numbers:
+ *
+ *   PAYPAL_SANDBOX_E2E=1 PAYPAL_SANDBOX_BILLING=US \
+ *   PAYPAL_SANDBOX_CARD=<generated> PAYPAL_SANDBOX_EXPIRY=<MM/YY> PAYPAL_SANDBOX_CVV=<cvc> \
+ *   npx playwright test e2e/paypal-sandbox-checkout.spec.ts
+ *
+ * PAYPAL_SANDBOX_DEBUG=1 logs the form fields and screenshots after Pay.
  */
 import { test, expect, type Page, type FrameLocator } from "@playwright/test";
 
-const EMAIL = process.env.PAYPAL_SANDBOX_EMAIL ?? "kitdaniellim+mm-sandbox-test@gmail.com";
+// Unique per run: create_order allows 5 orders per email per hour (flood guard).
+const EMAIL = process.env.PAYPAL_SANDBOX_EMAIL ?? `kitdaniellim+mm-sandbox-${Date.now()}@gmail.com`;
 const CARD = process.env.PAYPAL_SANDBOX_CARD ?? "4012000077777777"; // Visa from PayPal card-testing docs (4032039317984658 is rejected for guest checkout)
+const EXPIRY = process.env.PAYPAL_SANDBOX_EXPIRY ?? "12/30"; // the guest form takes MM/YY
+const CVV = process.env.PAYPAL_SANDBOX_CVV ?? "123";
+// Billing must match the test card's issuing country. The generator at
+// developer.paypal.com/credit-card-number-generator issues US cards (no PH option).
+const US = (process.env.PAYPAL_SANDBOX_BILLING ?? "").toUpperCase() === "US";
+const BILLING = US
+  ? { country: "US", line1: "1 Test Way", city: "San Jose", state: "CA", postal: "95131", phone: "4085550100" }
+  : { country: "PH", line1: "TEST 1 Rizal St", city: "Makati", state: "Metro Manila", postal: "1200", phone: "09170000000" };
 
 function isoDaysAhead(n: number): string {
   // Asia/Manila calendar date, n days from now.
   const d = new Date(Date.now() + n * 86_400_000);
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(d);
+}
+
+/** Masked input: ignores fill(); it needs real keystrokes (digits only). Idempotent. */
+async function fillExpiry(scope: Page | FrameLocator): Promise<void> {
+  const exp = scope.locator("#cardExpiry, input[autocomplete='cc-exp'], input[name='expiry']").first();
+  const digits = EXPIRY.replace(/\D/g, "");
+  if ((await exp.inputValue().catch(() => "")).replace(/\D/g, "") === digits) return;
+  await exp.click();
+  await exp.press("ControlOrMeta+a");
+  await exp.press("Backspace");
+  await exp.pressSequentially(digits, { delay: 80 });
 }
 
 async function fillCard(scope: Page | FrameLocator): Promise<void> {
@@ -38,16 +63,19 @@ async function fillCard(scope: Page | FrameLocator): Promise<void> {
       if (opts.length) await el.selectOption(opts.includes(v) ? v : opts[0]);
     } else await el.fill(v);
   };
+  // Country first: changing it re-renders the address fields.
+  await fill("#billingCountry, select[name='billingCountry'], select[name='country']", BILLING.country);
   await scope.locator("#cardNumber, input[name='cardnumber'], input[autocomplete='cc-number']").first().fill(CARD);
-  await scope.locator("#cardExpiry, input[autocomplete='cc-exp'], input[name='expiry']").first().fill("12/2030");
-  await scope.locator("#cardCvv, input[autocomplete='cc-csc'], input[name='cvv']").first().fill("123");
+  await fill("#full-name, input[name='name']", "Sandbox Test");
+  await fillExpiry(scope);
+  await scope.locator("#cardCvv, input[autocomplete='cc-csc'], input[name='cvv']").first().fill(CVV);
   await fill("#firstName, input[name='firstName']", "Sandbox");
   await fill("#lastName, input[name='lastName']", "Test");
-  await fill("#billingLine1, input[name='billingLine1']", "TEST 1 Rizal St");
-  await fill("#billingCity, input[name='billingCity']", "Makati");
-  await fill("#billingState, input[name='billingState']", "Metro Manila");
-  await fill("#billingPostalCode, input[name='billingPostalCode']", "1200");
-  await fill("#phone, input[name='phone']", "09170000000");
+  await fill("#billingLine1, input[name='billingLine1']", BILLING.line1);
+  await fill("#billingCity, input[name='billingCity']", BILLING.city);
+  await fill("#billingState, input[name='billingState']", BILLING.state);
+  await fill("#billingPostalCode, input[name='billingPostalCode']", BILLING.postal);
+  await fill("#phone, input[name='phone']", BILLING.phone);
   await fill("#email, input[name='email']", EMAIL);
 }
 
@@ -94,12 +122,37 @@ test.describe("PayPal sandbox checkout", () => {
     if (popup) {
       await popup.waitForLoadState("domcontentloaded");
       await expect(popup.locator("#cardNumber, input[autocomplete='cc-number']").first()).toBeVisible({ timeout: 90_000 });
+      if (process.env.PAYPAL_SANDBOX_DEBUG) console.log("INPUTS", JSON.stringify(await popup.locator("input, select").evaluateAll((els) => els.map((e) => [e.tagName, e.id, (e as HTMLInputElement).name, e.getAttribute("autocomplete"), e.getAttribute("type"), (e as HTMLElement).offsetParent !== null]))));
+      // Before the card details: both re-render the form and would wipe them.
+      // Close the cookie banner without accepting, and pay in PHP (the order's currency).
+      const closeCookies = popup.getByRole("button", { name: /^Close$/ }).first();
+      if (await closeCookies.isVisible().catch(() => false)) await closeCookies.click();
       await fillCard(popup);
-      await popup.screenshot({ path: testInfo.outputPath("paypal-card-form.png") });
+      const php = popup.locator("label:has-text('PHP'), input[value='PHP']").first();
+      if (await php.isVisible().catch(() => false)) await php.click().catch(() => undefined);
+      await fillExpiry(popup);
       // Guest form insists on an answer to "create a PayPal account?" — decline.
-      const noAccount = popup.getByText(/No, I don't want an account now/i).first();
-      if (await noAccount.isVisible().catch(() => false)) await noAccount.click();
-      await popup.locator("button:has-text('Pay Now'), button:has-text('Pay'), button[type=submit]").first().click();
+      // Guest radio (#onboardOptionGuest). Never create a PayPal account.
+      const guest = popup.locator("#onboardOptionGuest");
+      if (await guest.count()) {
+        await guest.check({ force: true }).catch(async () => {
+          await popup.locator("label[for='onboardOptionGuest']").click().catch(() => undefined);
+        });
+        await expect(guest).toBeChecked({ timeout: 5_000 });
+      }
+      await popup.screenshot({ path: testInfo.outputPath("paypal-card-form.png"), fullPage: true });
+      // Newer guest form: "Pay now as guest" sits under "Create Account & Pay Now".
+      const asGuest = popup.getByText(/^Pay now as guest$/i).first();
+      const payBtn = (await asGuest.isVisible().catch(() => false))
+        ? asGuest
+        : popup.locator("button:has-text('Pay Now'), button:has-text('Pay'), button[type=submit]").first();
+      if (process.env.PAYPAL_SANDBOX_DEBUG) console.log("PAY_BUTTON", await payBtn.innerText().catch(() => "?"));
+      await expect(payBtn).not.toContainText(/Create Account/i, { timeout: 5_000 });
+      await payBtn.click();
+      if (process.env.PAYPAL_SANDBOX_DEBUG) {
+        await popup.waitForTimeout(6000).catch(() => undefined);
+        await popup.screenshot({ path: testInfo.outputPath("after-pay.png"), fullPage: true }).catch(() => undefined);
+      }
     } else {
       // Inline card form (iframe) variant.
       const inline = page.frameLocator("iframe[name*='card' i], iframe[title*='card' i]").first();

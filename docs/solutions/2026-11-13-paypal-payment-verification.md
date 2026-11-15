@@ -2,7 +2,7 @@
 
 **Verdict:** the live payment path is secure against every tampering attempt we ran. One real
 bug was found and fixed (sandbox payments looked like real paid orders). A full sandbox card
-payment could not be completed end-to-end because PayPal rejected its published test cards.
+payment now completes end-to-end (2026-11-15).
 
 ## 1. Adversarial tests against the live API (anonymous visitor, public key)
 
@@ -37,15 +37,18 @@ payment could not be completed end-to-end because PayPal rejected its published 
 | COMPLETED replay after refund | ✅ stays `refunded` |
 | Signed-in non-admin customer updates/reads orders | ✅ 0 rows / sees 0 orders |
 
-## 3. Sandbox end-to-end checkout
+## 3. Sandbox end-to-end checkout — ✅ PASSED (2026-11-15)
 
-New opt-in Playwright test `apps/web/e2e/paypal-sandbox-checkout.spec.ts`
-(`cd apps/web && PAYPAL_SANDBOX_E2E=1 npx playwright test e2e/paypal-sandbox-checkout.spec.ts`).
-It drives the real checkout (5 Party Trays → delivery details → PayPal → guest card) against the
-key-locked sandbox functions. **Result: our side works** (`create_order` and
-`paypal-create-order-sandbox` returned 200 every time); **PayPal's guest card form rejected** both
-published sandbox Visas. Next step: a card from the developer dashboard's Credit Card Generator
-(country Philippines) via `PAYPAL_SANDBOX_CARD`, or a manual payment with a sandbox buyer account.
+Opt-in Playwright test `apps/web/e2e/paypal-sandbox-checkout.spec.ts` drives the real checkout
+(5 Party Trays → delivery details → "Debit or Credit Card" → PayPal guest form → "Pay now as
+guest") against the key-locked sandbox functions, with a sandbox card from PayPal's credit card
+generator (US Visa, US billing; PayPal's static test numbers are rejected by the guest form).
+
+Result for order `MM-BSC4V9`: confirmation page shown; DB row `paid`, captured ₱4,250.00 =
+order total, PayPal order + capture ids stored, **archived, labelled
+`[SANDBOX - not a real payment]`, no emails sent** — the H1 fix working in a real run.
+Along the way the per-email flood guard (5 orders/email/hour) correctly blocked a 6th attempt;
+the test now uses a unique email per run. All test orders were moved to `archive`.
 
 ## Findings and fixes
 
