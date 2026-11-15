@@ -567,9 +567,20 @@ function logMessages(rows: LogRow[]): void {
     },
     // Explicit created_at keeps the user row ordered before the assistant row
     // (a bulk insert shares one now()).
+    // PostgREST bulk inserts need every object to carry the same keys
+    // (PGRST102 "All object keys must match"), so normalise each row to the
+    // full column set — a user row has no model/token/latency values.
     body: JSON.stringify(rows.map((r, i) => ({
-      ...r,
+      conversation_id: r.conversation_id,
+      role: r.role,
       content: r.content.slice(0, 4000),
+      status: r.status ?? "ok",
+      model: r.model ?? null,
+      prompt_tokens: r.prompt_tokens ?? null,
+      output_tokens: r.output_tokens ?? null,
+      latency_ms: r.latency_ms ?? null,
+      lead_saved: r.lead_saved ?? false,
+      ip_hash: r.ip_hash ?? null,
       created_at: new Date(Date.now() + i).toISOString(),
     }))),
     signal: AbortSignal.timeout(5000),
@@ -743,7 +754,12 @@ Deno.serve(async (req) => {
   const { text: noQuoteText, raw } = extractQuoteTag(aiText);
   const tagPresent = /\[QUOTE_DATA\]/i.test(aiText);
   const { text } = extractChips(noQuoteText);
-  const chips = extractChips(aiText).chips;
+  let chips = extractChips(aiText).chips;
+  // The confirmation step must always offer one-tap answers, even when the
+  // model forgets the [CHIPS] tag (seen in live testing).
+  if (!chips.length && /shall i send this to our team\??\s*$/i.test(plainText(text).trim())) {
+    chips = ["Yes, send it", "Change something"];
+  }
   let aiResponse = plainText(text) ||
     "Thanks! Your details are noted. Our team will be in touch.";
   // Everything the customer typed this conversation — the replay window (20
