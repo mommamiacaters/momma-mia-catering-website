@@ -67,7 +67,7 @@ interface ContactInfo {
   topic?: string | null; message?: string; createdAt?: string;
 }
 interface QuoteInfo {
-  name?: string; email?: string; eventType?: string | null; pax?: string | null;
+  name?: string; email?: string; phone?: string | null; eventType?: string | null; pax?: string | null;
   eventDate?: string | null; orderRequest?: string | null;
   leadScore?: number; leadLevel?: string | null; leadPriority?: string | null;
   intents?: string[]; createdAt?: string;
@@ -325,8 +325,21 @@ function renderContactMessage(p: Payload): string {
 
 // Chatbot quote lead → store inbox. (Replaces the old n8n Google-Sheets + email
 // step; the lead is also persisted to public.quote_requests.)
+/** "Nov 15, 2026, 4:23 PM" in Manila time; the raw value if it can't be parsed. */
+function manilaTime(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric",
+    hour: "numeric", minute: "2-digit",
+  }).format(d);
+}
+
 function renderQuoteLead(p: Payload): string {
   const q = p.quote ?? {};
+  // tel: link keeps only digits and a leading + so a tap on mobile dials it.
+  const tel = (q.phone ?? "").replace(/[^\d+]/g, "");
   const lvl = (q.leadLevel ?? "").toLowerCase();
   const badgeColor = lvl === "hot" ? "#C2410C" : lvl === "warm" ? BRAND : MUTE;
   const badge = q.leadLevel
@@ -334,10 +347,11 @@ function renderQuoteLead(p: Payload): string {
     : "";
   return shell(`
     <h2 style="color:${BRAND};margin:0 0 4px">New quote request 💰</h2>
-    <p style="margin:0 0 16px;color:${MUTE}">${esc(q.createdAt)} ${badge}</p>
+    <p style="margin:0 0 16px;color:${MUTE}">${esc(manilaTime(q.createdAt))} ${badge}</p>
     ${kvTable([
       ["Name", esc(q.name)],
       ["Email", q.email ? `<a href="mailto:${esc(q.email)}" style="color:${BRAND}">${esc(q.email)}</a>` : ""],
+      ["Contact no.", q.phone ? `<a href="tel:${esc(tel)}" style="color:${BRAND}">${esc(q.phone)}</a>` : "—"],
       ["Event type", esc(q.eventType)],
       ["Guests (pax)", esc(q.pax)],
       ["Date / time", esc(q.eventDate)],

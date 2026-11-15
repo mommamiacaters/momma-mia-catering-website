@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import ServiceOptions from "./components/ServiceOptions";
+import { supabase } from "../../lib/supabase";
+import { SOCIAL_LINKS } from "../../constants";
 
 interface Message {
   text: string;
@@ -12,12 +14,19 @@ interface WebhookResponse {
   status?: string;
   context?: Record<string, unknown>;
   intents?: string[];
+  suggestions?: string[];
   leadScore?: {
     score: number;
     level: string;
     priority: string;
     reasoning: string;
   };
+}
+
+interface PublicChatSettings {
+  enabled: boolean;
+  bot_name?: string;
+  greeting?: string;
 }
 
 interface ChatbotProps {
@@ -77,6 +86,34 @@ const newConversationId = (): string => {
   return id;
 };
 
+// Public assistant settings (name, greeting, on/off). Fetched once per page
+// load, on first open, and shared by every mount. A failed fetch is not cached
+// so the next open retries; meanwhile the widget falls back to its defaults.
+let publicSettingsPromise: Promise<PublicChatSettings | null> | null = null;
+const loadPublicSettings = (): Promise<PublicChatSettings | null> => {
+  if (!publicSettingsPromise) {
+    publicSettingsPromise = (async () => {
+      try {
+        const { data, error } = await supabase.rpc("get_chat_public_settings");
+        if (error || !data || typeof data !== "object" || Array.isArray(data)) {
+          publicSettingsPromise = null;
+          return null;
+        }
+        const d = data as Record<string, unknown>;
+        return {
+          enabled: d.enabled !== false,
+          bot_name: typeof d.bot_name === "string" ? d.bot_name : undefined,
+          greeting: typeof d.greeting === "string" ? d.greeting : undefined,
+        };
+      } catch {
+        publicSettingsPromise = null;
+        return null;
+      }
+    })();
+  }
+  return publicSettingsPromise;
+};
+
 const REQUEST_TIMEOUT_MS = 35_000;
 const GENERIC_ERROR = "Oops! Something went wrong. Please try again in a moment.";
 
@@ -95,6 +132,10 @@ const Chatbot: React.FC<ChatbotProps> = ({
     conversationId: newConversationId(),
   }));
   const [showServiceSelection, setShowServiceSelection] = useState(false);
+  const [publicSettings, setPublicSettings] = useState<PublicChatSettings | null>(null);
+  // Quick-reply chips for the latest bot reply; cleared the moment the user sends anything.
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const settingsRequested = useRef(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -115,6 +156,7 @@ const Chatbot: React.FC<ChatbotProps> = ({
       sender,
       id: messageIdCounter.current++,
     };
+    if (sender === "user") setSuggestions([]);
     setMessages((prev) => [...prev, newMessage]);
     scrollToBottom();
   };
@@ -214,6 +256,9 @@ const Chatbot: React.FC<ChatbotProps> = ({
   );
 
   const handleBotResponse = (data: WebhookResponse) => {
+    if (data.status === "disabled") {
+      setPublicSettings((prev) => ({ ...prev, enabled: false }));
+    }
     if (data.status === "success" && data.response) {
       addMessage(data.response, "bot");
     } else if (data.response) {
@@ -224,6 +269,13 @@ const Chatbot: React.FC<ChatbotProps> = ({
         "bot"
       );
     }
+
+    const chips = Array.isArray(data.suggestions)
+      ? data.suggestions
+          .filter((x): x is string => typeof x === "string" && x.trim() !== "")
+          .slice(0, 4)
+      : [];
+    setSuggestions(chips);
 
     // Re-show quick options after quote is submitted
     if (data.context && (data.context as Record<string, unknown>).quoteSent === true) {
@@ -279,6 +331,26 @@ const Chatbot: React.FC<ChatbotProps> = ({
       sendMessage();
     }
   };
+
+  // Fetch the public assistant settings the first time the widget opens.
+  useEffect(() => {
+    if (!isOpen || settingsRequested.current) return;
+    settingsRequested.current = true;
+    let cancelled = false;
+    void loadPublicSettings().then((s) => {
+      if (cancelled) {
+        settingsRequested.current = false;
+        return;
+      }
+      if (s) setPublicSettings(s);
+      else settingsRequested.current = false; // retry on next open
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
+
+  const offline = publicSettings?.enabled === false;
 
   // Cancel in-flight requests on unmount
   useEffect(() => {
@@ -343,7 +415,9 @@ const Chatbot: React.FC<ChatbotProps> = ({
                 🍝 Momma Mia Catering
               </h2>
               <p className="text-sm opacity-90 font-poppins">
-                Good food brings people together ❤️
+                {publicSettings?.bot_name
+                  ? `${publicSettings.bot_name} · good food brings people together ❤️`
+                  : "Good food brings people together ❤️"}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -362,9 +436,15 @@ const Chatbot: React.FC<ChatbotProps> = ({
             {showQuickOptions && (
               <>
                 <div className="text-center text-brand-text italic py-5 px-4 text-sm leading-relaxed bg-gradient-to-r from-brand-primary to-brand-accent bg-clip-text text-transparent font-arvo">
-                  👋 Hi! I'm here to help you with Momma Mia Catering!
-                  <br />
-                  Choose an option below to get started:
+                  {publicSettings?.greeting ? (
+                    publicSettings.greeting
+                  ) : (
+                    <>
+                      👋 Hi! I'm here to help you with Momma Mia Catering!
+                      <br />
+                      Choose an option below to get started:
+                    </>
+                  )}
                 </div>
                 <div className="flex flex-col gap-2.5 mt-2.5 w-full animate-in fade-in duration-500">
                   <button
@@ -420,6 +500,30 @@ const Chatbot: React.FC<ChatbotProps> = ({
               </div>
             ))}
 
+            {/* Quick-reply chips for the latest bot reply */}
+            {!offline &&
+              !isTyping &&
+              suggestions.length > 0 &&
+              messages[messages.length - 1]?.sender === "bot" && (
+                <div
+                  className="flex flex-wrap gap-2 self-start max-w-[95%]"
+                  role="group"
+                  aria-label="Suggested replies"
+                >
+                  {suggestions.map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      disabled={isLoading}
+                      onClick={() => void handleQuickOption(chip)}
+                      className="min-h-[44px] px-4 py-2 rounded-full border-2 border-brand-primary bg-white text-brand-primary text-sm font-medium font-poppins text-left cursor-pointer transition-colors duration-200 hover:bg-brand-primary hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 disabled:opacity-60 disabled:cursor-not-allowed"
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+              )}
+
             {/* Service Selection */}
             {showServiceSelection && (
               <div className="self-start w-full">
@@ -442,6 +546,27 @@ const Chatbot: React.FC<ChatbotProps> = ({
           </div>
 
           {/* Input */}
+          {offline ? (
+            <div className="p-5 bg-white border-t border-brand-divider flex-shrink-0 text-sm font-poppins text-brand-text leading-relaxed">
+              <p className="font-medium mb-1">Our assistant is taking a break.</p>
+              <p>
+                You can still reach us on{" "}
+                <a
+                  href={SOCIAL_LINKS.facebook}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-brand-primary underline font-medium"
+                >
+                  Facebook
+                </a>{" "}
+                or through our{" "}
+                <a href="/contact" className="text-brand-primary underline font-medium">
+                  contact page
+                </a>
+                . We'll get back to you soon!
+              </p>
+            </div>
+          ) : (
           <div className="p-5 bg-white border-t border-brand-divider flex-shrink-0">
             <div className="flex gap-2.5 items-end">
               <textarea
@@ -465,6 +590,7 @@ const Chatbot: React.FC<ChatbotProps> = ({
               </button>
             </div>
           </div>
+          )}
         </div>
       )}
     </div>
