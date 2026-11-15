@@ -116,6 +116,96 @@ export type Database = {
         }
         Relationships: []
       }
+      chat_messages: {
+        Row: {
+          content: string
+          conversation_id: string
+          created_at: string
+          id: number
+          ip_hash: string | null
+          latency_ms: number | null
+          lead_saved: boolean
+          model: string | null
+          output_tokens: number | null
+          prompt_tokens: number | null
+          role: string
+          status: string
+        }
+        Insert: {
+          content: string
+          conversation_id: string
+          created_at?: string
+          id?: number
+          ip_hash?: string | null
+          latency_ms?: number | null
+          lead_saved?: boolean
+          model?: string | null
+          output_tokens?: number | null
+          prompt_tokens?: number | null
+          role: string
+          status?: string
+        }
+        Update: {
+          content?: string
+          conversation_id?: string
+          created_at?: string
+          id?: number
+          ip_hash?: string | null
+          latency_ms?: number | null
+          lead_saved?: boolean
+          model?: string | null
+          output_tokens?: number | null
+          prompt_tokens?: number | null
+          role?: string
+          status?: string
+        }
+        Relationships: []
+      }
+      chat_settings: {
+        Row: {
+          bot_name: string
+          enabled: boolean
+          extra_instructions: string
+          greeting: string
+          id: number
+          large_event_min_days: number
+          large_event_pax: number
+          log_retention_days: number
+          min_lead_days: number
+          model: string
+          temperature: number
+          updated_at: string
+        }
+        Insert: {
+          bot_name?: string
+          enabled?: boolean
+          extra_instructions?: string
+          greeting?: string
+          id?: number
+          large_event_min_days?: number
+          large_event_pax?: number
+          log_retention_days?: number
+          min_lead_days?: number
+          model?: string
+          temperature?: number
+          updated_at?: string
+        }
+        Update: {
+          bot_name?: string
+          enabled?: boolean
+          extra_instructions?: string
+          greeting?: string
+          id?: number
+          large_event_min_days?: number
+          large_event_pax?: number
+          log_retention_days?: number
+          min_lead_days?: number
+          model?: string
+          temperature?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
       company_profile: {
         Row: {
           address: string | null
@@ -609,8 +699,10 @@ export type Database = {
       quote_requests: {
         Row: {
           conversation: Json
+          conversation_id: string | null
           created_at: string
           email: string
+          phone: string | null
           event_date: string | null
           event_type: string | null
           id: string
@@ -624,8 +716,10 @@ export type Database = {
         }
         Insert: {
           conversation?: Json
+          conversation_id?: string | null
           created_at?: string
           email: string
+          phone: string | null
           event_date?: string | null
           event_type?: string | null
           id?: string
@@ -639,8 +733,10 @@ export type Database = {
         }
         Update: {
           conversation?: Json
+          conversation_id?: string | null
           created_at?: string
           email?: string
+          phone?: string | null
           event_date?: string | null
           event_type?: string | null
           id?: string
@@ -836,6 +932,11 @@ export type Database = {
         Args: { p_order_id: string; p_paypal_order_id: string }
         Returns: undefined
       }
+      chat_admin_stats: {
+        Args: { p_days?: number }
+        Returns: Json
+      }
+      get_chat_public_settings: { Args: never; Returns: Json }
       create_order: {
         Args: {
           p_customer: Json

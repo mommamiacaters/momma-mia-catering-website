@@ -15,6 +15,7 @@ const catalogItems = [
   { to: "/admin/plans", label: "Meal Plans", icon: "pi-th-large" },
   { to: "/admin/menu", label: "Dishes", icon: "pi-box" },
 ];
+const assistantItem = { to: "/admin/assistant", label: "AI Assistant", icon: "pi-comments", end: false };
 const settingsItem = { to: "/admin/settings", label: "Settings", icon: "pi-cog", end: false };
 
 const serviceLink = (slug: string) => `/admin/services/${slug}`;
@@ -192,6 +193,15 @@ const AdminLayout: React.FC = () => {
                 {item.label}
               </NavLink>
             ))}
+
+            <NavLink
+              to={assistantItem.to}
+              end={assistantItem.end}
+              className={({ isActive }) => `${navChip} ${chipState(isActive)}`}
+            >
+              <i className={`pi ${assistantItem.icon}`} aria-hidden="true" />
+              {assistantItem.label}
+            </NavLink>
 
             <NavLink
               to={settingsItem.to}

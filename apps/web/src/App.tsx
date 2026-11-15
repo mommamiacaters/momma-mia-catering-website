@@ -35,6 +35,7 @@ const AdminCarousels = lazy(() => import("./pages/admin/AdminCarousels"));
 const AdminOrders = lazy(() => import("./pages/admin/AdminOrders"));
 const AdminMealPlans = lazy(() => import("./pages/admin/AdminMealPlans"));
 const AdminServiceDetail = lazy(() => import("./pages/admin/AdminServiceDetail"));
+const AdminAssistant = lazy(() => import("./pages/admin/AdminAssistant"));
 const AdminSettings = lazy(() => import("./pages/admin/AdminSettings"));
 
 /** Desktop only: on phones and tablets the chatbot isn't shown, so it isn't loaded either. */
@@ -157,6 +158,7 @@ function AppContent() {
             <Route path="carousels" element={<AdminCarousels />} />
             {/* Company Profile merged into Settings; keep old links alive. */}
             <Route path="company" element={<Navigate to="/admin/settings" replace />} />
+            <Route path="assistant" element={<AdminAssistant />} />
             <Route path="settings" element={<AdminSettings />} />
             {/* Orders moved to the index; keep old links and bookmarks alive. */}
             <Route path="orders" element={<Navigate to="/admin" replace />} />
