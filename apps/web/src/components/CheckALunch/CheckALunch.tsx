@@ -77,6 +77,17 @@ const CATEGORY_CONFIG = PLAN_SLOT_META.map(({ slot, label, short, description, I
 /** Every slot, in menu order. Which ones apply depends on the chosen plan. */
 const CATEGORIES: CategoryType[] = PLAN_SLOTS;
 
+/**
+ * Inactive dish grids stay mounted (instant tab switch, warm images) but must
+ * not stretch the page. Absolute children don't grow their parent, yet they DO
+ * extend the document's scrollable area — so a tall hidden Main Dish grid left
+ * a blank band below the footer after switching to a shorter tab. h-0 +
+ * overflow-hidden collapses them; invisible also drops their buttons from the
+ * Tab order (pointer-events-none only blocked the mouse).
+ */
+const INACTIVE_PANEL =
+  "absolute top-0 left-0 w-full h-0 overflow-hidden invisible opacity-0 pointer-events-none";
+
 const CheckALunch: React.FC<CheckALunchProps> = ({
   mealPlanOrders,
   planInstances,
@@ -1047,7 +1058,7 @@ const CheckALunch: React.FC<CheckALunchProps> = ({
                       className={
                         isActiveTab
                           ? "relative"
-                          : "absolute top-0 left-0 w-full opacity-0 pointer-events-none"
+                          : INACTIVE_PANEL
                       }
                       aria-hidden={!isActiveTab}
                     >
@@ -1095,7 +1106,7 @@ const CheckALunch: React.FC<CheckALunchProps> = ({
                       className={
                         isActiveTab
                           ? "relative"
-                          : "absolute top-0 left-0 w-full opacity-0 pointer-events-none"
+                          : INACTIVE_PANEL
                       }
                       aria-hidden={!isActiveTab}
                     >
