@@ -28,7 +28,7 @@ const MealPlanSelector: React.FC<MealPlanSelectorProps> = ({
   // fresh plan selection already starts at.
   const step = Math.max(1, bulkStep);
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-5">
       {plans.map((plan) => {
         const type = plan.name;
         const order = mealPlanOrders.find((o) => o.type === type);
@@ -42,10 +42,99 @@ const MealPlanSelector: React.FC<MealPlanSelectorProps> = ({
               : `${peso(plan.minPrice)} – ${peso(plan.maxPrice)}`
             : peso(getPrice(type));
 
-        return (
+        // Phones (< sm): a compact Grab-style row — the tall centred card
+        // filled most of the screen per plan. sm and up keep the card below.
+        const mobileRow = (
           <div
-            key={plan.id}
-            className={`relative bg-white rounded-2xl overflow-hidden transition-all duration-300 ${
+            className={`sm:hidden bg-white rounded-2xl px-4 py-3 ${
+              isSelected ? "ring-2 ring-brand-primary shadow-md shadow-brand-primary/10" : "shadow-sm"
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <h3 className="font-arvo font-bold text-brand-text text-[0.95rem] leading-tight truncate">
+                    {type}
+                  </h3>
+                  <CompositionIcons slots={plan.slots} size={14} />
+                </div>
+                {plan.description && (
+                  <p className="font-poppins text-xs text-brand-text/50 truncate mt-0.5">
+                    {plan.description}
+                  </p>
+                )}
+                <p className="mt-1 font-poppins text-[0.95rem] font-bold text-brand-primary tabular-nums">
+                  {priceLabel}
+                  <span className="font-normal text-xs text-brand-text/40"> / box</span>
+                </p>
+              </div>
+              {isSelected ? (
+                <span
+                  className="shrink-0 bg-brand-primary text-white rounded-full w-6 h-6 flex items-center justify-center"
+                  aria-hidden="true"
+                >
+                  <Check size={12} strokeWidth={3} />
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onSelect(type)}
+                  aria-label={`Select This Plan: ${type}`}
+                  className="shrink-0 min-h-11 px-4 rounded-full bg-brand-primary text-white font-poppins text-sm font-semibold active:scale-[0.97] transition-transform"
+                >
+                  Add
+                </button>
+              )}
+            </div>
+            {isSelected && (
+              <div className="mt-2 flex items-center justify-end gap-1">
+                {/* Small visuals, 44px hit areas (before: pseudo-element). */}
+                <button
+                  type="button"
+                  onClick={() => onQuantityChange(type, Math.max(1, order!.quantity - step))}
+                  disabled={order!.quantity <= 1}
+                  className="relative before:absolute before:-inset-1.5 before:content-[''] h-8 px-2 rounded-lg bg-brand-secondary text-brand-text/70 font-poppins text-xs font-bold tabular-nums disabled:opacity-40"
+                  aria-label={`Remove ${step} ${type} boxes`}
+                >
+                  −{step}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onQuantityChange(type, order!.quantity - 1)}
+                  className="relative before:absolute before:-inset-1.5 before:content-[''] w-8 h-8 rounded-full bg-brand-divider flex items-center justify-center shrink-0"
+                  aria-label={`Decrease ${type} quantity`}
+                >
+                  <Minus size={14} className="text-brand-text" />
+                </button>
+                <span className="font-poppins text-base font-bold text-brand-text min-w-[2.25rem] text-center tabular-nums">
+                  {order!.quantity}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onQuantityChange(type, order!.quantity + 1)}
+                  className="relative before:absolute before:-inset-1.5 before:content-[''] w-8 h-8 rounded-full bg-brand-primary text-white flex items-center justify-center shrink-0"
+                  aria-label={`Increase ${type} quantity`}
+                >
+                  <Plus size={14} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onQuantityChange(type, order!.quantity + step)}
+                  className="relative before:absolute before:-inset-1.5 before:content-[''] h-8 px-2 rounded-lg bg-brand-primary/10 text-brand-primary font-poppins text-xs font-bold tabular-nums"
+                  aria-label={`Add ${step} more ${type} boxes`}
+                >
+                  +{step}
+                </button>
+              </div>
+            )}
+          </div>
+        );
+
+        return (
+          <React.Fragment key={plan.id}>
+          {mobileRow}
+          <div
+            className={`hidden sm:block relative bg-white rounded-2xl overflow-hidden transition-all duration-300 ${
               isSelected
                 ? "ring-2 ring-brand-primary shadow-xl shadow-brand-primary/15"
                 : "shadow-md hover:shadow-xl hover:-translate-y-1"
@@ -148,6 +237,7 @@ const MealPlanSelector: React.FC<MealPlanSelectorProps> = ({
               )}
             </div>
           </div>
+          </React.Fragment>
         );
       })}
     </div>
