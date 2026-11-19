@@ -33,6 +33,8 @@ export interface PlanInstanceGroup {
    * remounted) tiles whose build hadn't changed.
    */
   sig: string;
+  /** Every box id in the group, so a whole build can be removed in one tap. */
+  ids: string[];
 }
 
 /**
@@ -54,8 +56,10 @@ export function groupPlanInstances(
         .sort()
         .join("|");
     const existing = map.get(sig);
-    if (existing) existing.count += 1;
-    else map.set(sig, { type: pi.type, count: 1, sample: pi, sig });
+    if (existing) {
+      existing.count += 1;
+      existing.ids.push(pi.id);
+    } else map.set(sig, { type: pi.type, count: 1, sample: pi, sig, ids: [pi.id] });
   }
   return [...map.values()];
 }

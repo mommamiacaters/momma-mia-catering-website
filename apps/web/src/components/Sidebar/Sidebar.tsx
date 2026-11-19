@@ -6,6 +6,8 @@ import {
   Package,
   Plus,
   ChevronRight,
+  Minus,
+  ChevronLeft,
   AlertCircle,
   Check,
   GripVertical,
@@ -13,6 +15,7 @@ import {
   ChevronDown,
   Crosshair,
   Loader2,
+  RotateCcw,
 } from "lucide-react";
 import { pesoAmount } from "../../constants/orders";
 import type {
@@ -32,6 +35,94 @@ import { FALLBACK_IMAGE, onImgError } from "../CachedImage";
 import { thumbUrl } from "../../utils/thumbs";
 import SummaryViewToggle, { type SummaryView } from "../ui/SummaryViewToggle";
 import { usePresence } from "../../hooks/usePresence";
+
+type CartSnapshot = { planInstances?: PlanInstance[]; extras?: ExtraSelection[] };
+
+/** Remove a build / an extra / everything, each undoable (useOrderManagement). */
+export interface CartEditActions {
+  removePlanGroup: (ids: string[]) => PlanInstance[];
+  addPlanCopies: (sampleId: string, n: number) => void;
+  removeExtraLine: (menuItemId: string) => ExtraSelection[];
+  clearOrder: () => { planInstances: PlanInstance[]; extras: ExtraSelection[] };
+  restoreCart: (snapshot: CartSnapshot) => void;
+}
+
+/**
+ * [− n +] for one build in the bag. Small and pill-shaped so the card stays
+ * calm; the count is typeable for big jumps. At 1 the − becomes a trash can
+ * (removing the last box removes the line). Whether a change is allowed is
+ * the parent's call — it knows the meal plan's total across all lines.
+ */
+function QtyStepper({
+  count, label, onChange,
+}: {
+  count: number;
+  label: string;
+  onChange: (next: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  // Escape blurs the field, and blur commits — this flag makes that blur a no-op.
+  const cancelled = useRef(false);
+  const atLast = count <= 1;
+  const commit = () => {
+    if (cancelled.current) {
+      cancelled.current = false;
+      setDraft(null);
+      return;
+    }
+    if (draft === null) return;
+    const n = parseInt(draft, 10);
+    setDraft(null);
+    if (!Number.isFinite(n) || n === count) return;
+    onChange(Math.min(Math.max(0, n), 999));
+  };
+  const btn =
+    "relative before:absolute before:-inset-1.5 before:content-[''] w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40";
+  return (
+    <div className="shrink-0 self-center flex items-center gap-0.5 rounded-full border border-brand-divider bg-white p-0.5">
+      <button
+        type="button"
+        onClick={() => onChange(count - 1)}
+        className={`${btn} ${atLast ? "text-brand-text/50 hover:bg-red-50 hover:text-red-600" : "text-brand-text hover:bg-brand-secondary"}`}
+        aria-label={atLast ? `Remove ${label}` : `One fewer ${label}`}
+      >
+        {atLast ? <Trash2 size={14} /> : <Minus size={14} />}
+      </button>
+      <input
+        type="text"
+        inputMode="numeric"
+        pattern="[0-9]*"
+        value={draft ?? String(count)}
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => setDraft(e.target.value.replace(/\D/g, "").slice(0, 3))}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Escape") {
+            // Cancel the edit only — don't let the drawer's Escape-to-close see it.
+            e.stopPropagation();
+            e.nativeEvent.stopImmediatePropagation();
+            cancelled.current = true;
+            e.currentTarget.blur();
+          }
+        }}
+        className="w-9 bg-transparent text-center font-poppins text-sm font-semibold text-brand-text tabular-nums focus:outline-none"
+        aria-label={`${label} quantity`}
+      />
+      <button
+        type="button"
+        onClick={() => onChange(count + 1)}
+        className={`${btn} text-brand-primary hover:bg-brand-primary/10`}
+        aria-label={`One more ${label}`}
+      >
+        <Plus size={14} />
+      </button>
+    </div>
+  );
+}
+
+/** How long the "Removed … · Undo" bar stays up. */
+const UNDO_MS = 6000;
 
 interface ShoppingBagSidebarProps {
   visible: boolean;
@@ -55,6 +146,7 @@ interface ShoppingBagSidebarProps {
     targetItemInstanceId?: string
   ) => void;
   onCheckout?: () => void;
+  cartActions?: CartEditActions;
   /** This service's own order minimum; null = the store default applies. */
   categoryMinBoxes?: number | null;
   /** This service's per-dish floor; null = the store default applies. */
@@ -82,6 +174,7 @@ const ShoppingBagSidebar: React.FC<ShoppingBagSidebarProps> = ({
   getTotalMealPlanCount,
   onMoveItem,
   onCheckout,
+  cartActions,
   categoryMinBoxes = null,
   categoryMinDishQty = null,
 }) => {
@@ -92,6 +185,40 @@ const ShoppingBagSidebar: React.FC<ShoppingBagSidebarProps> = ({
     retry: retrySettings,
   } = useStoreSettings();
   const isCartEmpty = planInstances.length === 0;
+
+  // ── Remove / clear with Undo ────────────────────────────────────────────
+  // Removal is instant (no "are you sure?" per card — it's undoable), and the
+  // bar below the list offers Undo for UNDO_MS. "Clear order" is the one
+  // two-step action: it wipes everything, so it asks inline first.
+  const [undo, setUndo] = useState<{ label: string; snapshot: CartSnapshot } | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  /**
+   * Line whose "this would take the meal plan below its minimum — remove the
+   * whole plan?" prompt is open (keyed by the line's group signature).
+   */
+  const [confirmLine, setConfirmLine] = useState<string | null>(null);
+  const undoTimer = useRef<number | null>(null);
+  const offerUndo = (label: string, snapshot: CartSnapshot) => {
+    if (undoTimer.current) window.clearTimeout(undoTimer.current);
+    setUndo({ label, snapshot });
+    undoTimer.current = window.setTimeout(() => setUndo(null), UNDO_MS);
+  };
+  const handleUndo = () => {
+    if (!undo || !cartActions) return;
+    cartActions.restoreCart(undo.snapshot);
+    if (undoTimer.current) window.clearTimeout(undoTimer.current);
+    setUndo(null);
+  };
+  useEffect(() => () => {
+    if (undoTimer.current) window.clearTimeout(undoTimer.current);
+  }, []);
+  // A closed drawer forgets a half-finished "Clear order?" prompt.
+  useEffect(() => {
+    if (!visible) {
+      setConfirmClear(false);
+      setConfirmLine(null);
+    }
+  }, [visible]);
   const totalMealPlans = getTotalMealPlanCount();
   // blocked is true while the minimum is still unknown, so there is neither a
   // load-window flash nor a load-window bypass. The service's own floor beats
@@ -347,10 +474,10 @@ const ShoppingBagSidebar: React.FC<ShoppingBagSidebarProps> = ({
         aria-label="Your order"
       >
         {/* ─── Header ─── */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-brand-divider bg-white">
+        <div className="flex items-center justify-between px-4 py-3 sm:px-5 sm:py-4 border-b border-brand-divider bg-white">
           <div className="flex items-center gap-3">
             <Package size={20} className="text-brand-primary" />
-            <h2 className="font-arvo font-bold text-brand-text text-lg">
+            <h2 className="font-arvo font-bold text-brand-text text-base sm:text-lg">
               Your Order
             </h2>
           </div>
@@ -374,7 +501,7 @@ const ShoppingBagSidebar: React.FC<ShoppingBagSidebarProps> = ({
         {/* min.active also guards the width calc below against a divide-by-zero
             the moment an admin switches the minimum off (0). */}
         {!isCartEmpty && min.active && (
-          <div className="px-5 py-3.5 bg-white border-b border-brand-divider">
+          <div className="px-4 py-2.5 sm:px-5 sm:py-3.5 bg-white border-b border-brand-divider">
             <div className="flex items-center justify-between mb-2">
               <span className="font-poppins text-xs text-brand-text/50">
                 Minimum {min.minimum} lunch boxes
@@ -415,7 +542,7 @@ const ShoppingBagSidebar: React.FC<ShoppingBagSidebarProps> = ({
 
         {/* ─── Content (scrollable) ─── */}
         <div
-          className="flex-1 overflow-y-auto p-5 space-y-4"
+          className="flex-1 overflow-y-auto p-3 space-y-2.5 sm:p-5 sm:space-y-4"
           style={{ scrollbarWidth: "none" }}
         >
           {!contentLive ? null : isCartEmpty ? (
@@ -445,7 +572,31 @@ const ShoppingBagSidebar: React.FC<ShoppingBagSidebarProps> = ({
                 view === "detailed" ? "lg:hidden space-y-3" : "space-y-3"
               }
             >
-              {groupPlanInstances(sortedInstances).map((group) => {
+              {groupPlanInstances(sortedInstances).map((group, _i, allGroups) => {
+                // The minimum applies to a meal plan's TOTAL across its lines
+                // (e.g. five "Standard Bento" builds), not to each line.
+                const planIds = allGroups.filter((g) => g.type === group.type).flatMap((g) => g.ids);
+                const planTotal = planIds.length;
+                const floor = Math.max(1, min.minimum ?? 1);
+                const setLineCount = (next: number) => {
+                  if (!cartActions) return;
+                  if (next > group.count) {
+                    cartActions.addPlanCopies(group.sample.id, next - group.count);
+                    return;
+                  }
+                  const left = planTotal - (group.count - next);
+                  if (left > 0 && left < floor) {
+                    setConfirmLine(group.sig); // would strand the plan below its minimum
+                    return;
+                  }
+                  if (next === 0) {
+                    offerUndo(`${group.type} ×${group.count}`, {
+                      planInstances: cartActions.removePlanGroup(group.ids),
+                    });
+                    return;
+                  }
+                  cartActions.removePlanGroup(group.ids.slice(next));
+                };
                 const limits = getMealPlanLimits(group.type);
                 const unitPrice = getMealPlanPrice(group.type);
                 const groupComplete = isPlanInstanceComplete(
@@ -455,10 +606,12 @@ const ShoppingBagSidebar: React.FC<ShoppingBagSidebarProps> = ({
                 return (
                   <div
                     key={group.sig}
-                    className={`bg-white rounded-2xl border shadow-sm px-4 py-3 ${
+                    className={`bg-white rounded-2xl border shadow-sm pl-3.5 pr-2 py-2.5 sm:pl-4 sm:py-3 ${
                       groupComplete ? "border-green-300" : "border-brand-divider"
                     }`}
                   >
+                    <div className="flex items-center gap-2">
+                    <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-1.5">
                       {groupComplete && (
                         <Check
@@ -469,9 +622,6 @@ const ShoppingBagSidebar: React.FC<ShoppingBagSidebarProps> = ({
                       )}
                       <span className="font-arvo font-bold text-sm text-brand-text min-w-0 truncate">
                         {group.type}
-                      </span>
-                      <span className="shrink-0 rounded-full bg-brand-primary px-2 py-0.5 font-poppins text-xs font-bold text-white tabular-nums">
-                        &times;{group.count}
                       </span>
                       <span className="ml-auto shrink-0 font-poppins text-sm font-semibold text-brand-primary tabular-nums">
                         &#8369;{unitPrice * group.count}
@@ -510,13 +660,48 @@ const ShoppingBagSidebar: React.FC<ShoppingBagSidebarProps> = ({
                     <p className="mt-1.5 font-poppins text-[0.7rem] text-brand-text/70 tabular-nums">
                       &#8369;{unitPrice} each
                     </p>
+                    </div>
+                    {cartActions && (
+                      <QtyStepper
+                        count={group.count}
+                        label={group.type}
+                        onChange={setLineCount}
+                      />
+                    )}
+                    </div>
+                    {cartActions && confirmLine === group.sig && (
+                      <div
+                        role="group"
+                        aria-label={`Confirm removing ${group.type}`}
+                        className="mt-2 -mr-0.5 flex items-center gap-2 rounded-xl bg-red-50 pl-3 pr-1"
+                      >
+                        <span className="font-poppins text-xs text-red-800 min-w-0 leading-snug py-1.5">
+                          Can&rsquo;t go below {floor} {group.type}. Remove all {planTotal} instead?
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmLine(null)}
+                          className="ml-auto shrink-0 min-h-11 px-3 rounded-lg font-poppins text-sm font-medium text-brand-text/70 hover:bg-white"
+                        >
+                          Keep
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            offerUndo(`all ${planTotal} ${group.type}`, {
+                              planInstances: cartActions.removePlanGroup(planIds),
+                            });
+                            setConfirmLine(null);
+                          }}
+                          className="shrink-0 my-1 min-h-9 px-3 rounded-lg bg-red-600 font-poppins text-sm font-semibold text-white hover:bg-red-700 whitespace-nowrap"
+                        >
+                          Remove all
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}
-              <p className="lg:hidden font-poppins text-[0.7rem] text-brand-text/70 text-center pt-1">
-                Arrange dishes box-by-box in{" "}
-                <strong className="font-semibold">Your Lunch Boxes</strong>.
-              </p>
             </div>
 
             {/* ─── Per-box editor (Detailed, lg and up) ───
@@ -888,6 +1073,18 @@ const ShoppingBagSidebar: React.FC<ShoppingBagSidebarProps> = ({
                     <span className="ml-auto shrink-0 font-poppins text-xs text-brand-text/60 tabular-nums">
                       {pesoAmount(e.price * e.qty)}
                     </span>
+                    {cartActions && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          offerUndo(`${e.qty}× ${e.name}`, { extras: cartActions.removeExtraLine(e.menuItemId) })
+                        }
+                        className="-my-2 -mr-2 w-11 h-11 rounded-full flex items-center justify-center shrink-0 hover:bg-red-50 active:bg-red-100 transition-colors group/rm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40"
+                        aria-label={`Remove ${e.name}`}
+                      >
+                        <X size={14} className="text-brand-text/40 group-hover/rm:text-red-500 transition-colors" />
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -896,14 +1093,38 @@ const ShoppingBagSidebar: React.FC<ShoppingBagSidebarProps> = ({
           )}
         </div>
 
+        {/* ─── Undo bar (shows even if the cart is now empty) ─── */}
+        {undo && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mx-5 mb-3 flex items-center gap-3 rounded-xl bg-brand-text text-white px-4 py-2.5 shadow-lg"
+          >
+            <span className="font-poppins text-sm min-w-0 truncate">
+              Removed <span className="font-semibold">{undo.label}</span>
+            </span>
+            <button
+              type="button"
+              onClick={handleUndo}
+              className="ml-auto shrink-0 inline-flex items-center gap-1.5 min-h-11 px-3 -my-1.5 -mr-2 rounded-lg font-poppins text-sm font-semibold text-brand-secondary hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+            >
+              <RotateCcw size={14} />
+              Undo
+            </button>
+          </div>
+        )}
+
         {/* ─── Footer ─── */}
         {!isCartEmpty && (
-          <div className="px-5 py-4 border-t border-brand-divider bg-white">
-            <div className="flex items-center justify-between mb-4">
-              <span className="font-poppins text-sm text-brand-text/50">
+          <div className="px-4 pt-3 pb-1.5 sm:px-5 border-t border-brand-divider bg-white">
+            {/* Row 1 — the total and the one action that matters, side by side
+                (thumb-reach), instead of four stacked full-width rows. */}
+            <div className="flex items-center gap-3">
+            <div className="shrink-0 leading-tight">
+              <span className="block font-poppins text-[0.7rem] text-brand-text/50">
                 Subtotal
               </span>
-              <span className="font-arvo font-bold text-xl text-brand-primary tabular-nums">
+              <span className="font-arvo font-bold text-lg text-brand-primary tabular-nums">
                 &#8369;{calculateTotalPrice()}
               </span>
             </div>
@@ -921,7 +1142,7 @@ const ShoppingBagSidebar: React.FC<ShoppingBagSidebarProps> = ({
                   onCheckout();
                 }
               }}
-              className={`w-full flex items-center justify-center gap-2.5 py-3.5 rounded-xl font-poppins font-semibold text-sm transition-colors ${
+              className={`flex-1 min-w-0 min-h-11 flex items-center justify-center gap-2 px-3 py-2 rounded-xl font-poppins font-semibold text-sm leading-tight text-center transition-colors ${
                 canCheckout
                   ? "bg-gradient-to-r from-brand-primary to-brand-accent text-white shadow-lg shadow-brand-primary/25 hover:shadow-xl hover:-translate-y-0.5 active:scale-[0.98]"
                   : settingsError
@@ -965,13 +1186,61 @@ const ShoppingBagSidebar: React.FC<ShoppingBagSidebarProps> = ({
                 </>
               )}
             </button>
+            </div>
 
-            <button
-              onClick={onHide}
-              className="w-full mt-2 py-3 rounded-xl border border-brand-primary/20 text-brand-primary font-poppins font-medium text-sm hover:bg-brand-primary/5 transition-colors"
-            >
-              Continue Shopping
-            </button>
+            {/* Row 2 — secondary actions as quiet links; the Clear confirm
+                takes this row's place while it's open. */}
+            {cartActions && confirmClear ? (
+              <div
+                role="group"
+                aria-label="Confirm clearing the order"
+                className="mt-2 mb-1.5 flex items-center gap-2 rounded-xl bg-red-50 pl-3 pr-1"
+              >
+                <span className="font-poppins text-xs text-red-800 min-w-0">
+                  {totalMealPlans === 1 ? "Remove your 1 box" : `Remove all ${totalMealPlans} boxes`}
+                  {extras.length > 0 ? " and extras" : ""}?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClear(false)}
+                  className="ml-auto shrink-0 min-h-11 px-3 rounded-lg font-poppins text-sm font-medium text-brand-text/70 hover:bg-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const count = totalMealPlans;
+                    offerUndo(count === 1 ? "your 1 box" : `all ${count} boxes`, cartActions.clearOrder());
+                    setConfirmClear(false);
+                  }}
+                  className="shrink-0 my-1 min-h-9 px-4 rounded-lg bg-red-600 font-poppins text-sm font-semibold text-white hover:bg-red-700"
+                >
+                  Clear
+                </button>
+              </div>
+            ) : (
+              <div className="mt-0.5 flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={onHide}
+                  className="-ml-2 min-h-11 px-2 inline-flex items-center gap-1 rounded-lg font-poppins text-sm font-medium text-brand-primary hover:bg-brand-primary/5 transition-colors"
+                >
+                  <ChevronLeft size={16} />
+                  Continue Shopping
+                </button>
+                {cartActions && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClear(true)}
+                    className="-mr-2 min-h-11 px-2 inline-flex items-center gap-1.5 rounded-lg font-poppins text-sm text-brand-text/50 hover:text-red-600 transition-colors"
+                  >
+                    <Trash2 size={14} />
+                    Clear order
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
       </aside>

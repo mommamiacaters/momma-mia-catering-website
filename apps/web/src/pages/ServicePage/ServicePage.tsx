@@ -110,6 +110,13 @@ const ServicePage: React.FC = () => {
           getTotalMealPlanCount={order.getTotalMealPlanCount}
           onMoveItem={order.moveItemBetweenPlans}
           onCheckout={handleCheckout}
+          cartActions={{
+            removePlanGroup: order.removePlanInstances,
+            addPlanCopies: order.addPlanCopies,
+            removeExtraLine: order.removeExtraLine,
+            clearOrder: order.clearOrder,
+            restoreCart: order.restoreCart,
+          }}
         />
 
         {/* Header Section */}

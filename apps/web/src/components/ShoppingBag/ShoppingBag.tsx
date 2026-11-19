@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { ShoppingBag as ShoppingBagIcon } from "lucide-react";
-import ShoppingBagSidebar from "../Sidebar/Sidebar";
+import ShoppingBagSidebar, { type CartEditActions } from "../Sidebar/Sidebar";
 import type {
   ExtraSelection,
   MealPlanType,
@@ -27,6 +27,8 @@ interface ShoppingBagProps {
     targetItemInstanceId?: string
   ) => void;
   onCheckout?: () => void;
+  /** Remove a build / an extra / everything, with Undo (cart drawer). */
+  cartActions?: CartEditActions;
   /** This service's own order minimum; null = the store default applies. */
   categoryMinBoxes?: number | null;
   categoryMinDishQty?: number | null;
@@ -47,6 +49,7 @@ const ShoppingBag: React.FC<ShoppingBagProps> = ({
   getTotalMealPlanCount,
   onMoveItem,
   onCheckout,
+  cartActions,
   categoryMinBoxes = null,
   categoryMinDishQty = null,
 }) => {
@@ -94,6 +97,7 @@ const ShoppingBag: React.FC<ShoppingBagProps> = ({
         getTotalMealPlanCount={getTotalMealPlanCount}
         onMoveItem={onMoveItem}
         onCheckout={onCheckout}
+        cartActions={cartActions}
         categoryMinBoxes={categoryMinBoxes}
         categoryMinDishQty={categoryMinDishQty}
       />

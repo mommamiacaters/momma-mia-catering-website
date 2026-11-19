@@ -121,6 +121,12 @@ export function useOrderManagement(
   // (FoodCard's React.memo skips onAdd/onDecrease in its comparator)
   const activePlanRef = useRef(activePlanInstanceId);
   activePlanRef.current = activePlanInstanceId;
+  // Same for the cart drawer's remove/clear: they return what they removed (for
+  // Undo) without waiting on a state update.
+  const planInstancesRef = useRef(planInstances);
+  planInstancesRef.current = planInstances;
+  const extrasRef = useRef(extras);
+  extrasRef.current = extras;
 
   // Debounced-persist plumbing — declared up here so clearSessionCart can
   // cancel a queued write; the persist effects live near the bottom.
@@ -744,6 +750,83 @@ export function useOrderManagement(
     []
   );
 
+  /**
+   * Cart drawer: remove several boxes at once (one overview card = a group of
+   * identical boxes). Returns what was removed so the caller can offer Undo.
+   */
+  const removePlanInstances = useCallback(
+    (ids: string[]): PlanInstance[] => {
+      const gone = new Set(ids);
+      const removed = planInstancesRef.current.filter((pi) => gone.has(pi.id));
+      setPlanInstances((prev) => prev.filter((pi) => !gone.has(pi.id)));
+      setActivePlanInstanceId((current) => (current && gone.has(current) ? null : current));
+      return removed;
+    },
+    []
+  );
+
+  /**
+   * Cart drawer "+" on a build: add n more boxes identical to `sampleId`
+   * (same plan, same dishes), each with fresh ids so they stay independent.
+   */
+  const addPlanCopies = useCallback((sampleId: string, n: number) => {
+    if (n <= 0) return;
+    setPlanInstances((prev) => {
+      const sample = prev.find((pi) => pi.id === sampleId);
+      if (!sample) return prev;
+      const maxOrder = prev.reduce((m, pi) => Math.max(m, pi.displayOrder), -1);
+      const copies: PlanInstance[] = Array.from({ length: n }, (_, i) => {
+        const id = generatePlanId() + "-" + i;
+        return {
+          ...sample,
+          id,
+          displayOrder: maxOrder + 1 + i,
+          items: sample.items.map((it) => ({
+            ...it,
+            instanceId: generateItemId(it.name),
+            planInstanceId: id,
+          })),
+        };
+      });
+      return [...prev, ...copies];
+    });
+  }, []);
+
+  /** Cart drawer: drop one à-la-carte extra entirely. Returns it for Undo. */
+  const removeExtraLine = useCallback((menuItemId: string): ExtraSelection[] => {
+    const removed = extrasRef.current.filter((e) => e.menuItemId === menuItemId);
+    setExtras((prev) => prev.filter((e) => e.menuItemId !== menuItemId));
+    return removed;
+  }, []);
+
+  /** Cart drawer "Clear order": empty boxes and extras. Returns both for Undo. */
+  const clearOrder = useCallback((): { planInstances: PlanInstance[]; extras: ExtraSelection[] } => {
+    const snapshot = { planInstances: planInstancesRef.current, extras: extrasRef.current };
+    setPlanInstances([]);
+    setExtras([]);
+    setActivePlanInstanceId(null);
+    return snapshot;
+  }, []);
+
+  /** Undo for the three removals above: put the removed rows back, in place. */
+  const restoreCart = useCallback(
+    (snapshot: { planInstances?: PlanInstance[]; extras?: ExtraSelection[] }) => {
+      if (snapshot.planInstances?.length) {
+        setPlanInstances((prev) => {
+          const have = new Set(prev.map((pi) => pi.id));
+          return [...prev, ...snapshot.planInstances!.filter((pi) => !have.has(pi.id))];
+        });
+      }
+      if (snapshot.extras?.length) {
+        setExtras((prev) => {
+          const have = new Set(prev.map((e) => e.menuItemId));
+          return [...prev, ...snapshot.extras!.filter((e) => !have.has(e.menuItemId))];
+        });
+      }
+    },
+    []
+  );
+
   const reorderPlanInstances = useCallback(
     (fromIndex: number, toIndex: number) => {
       setPlanInstances((prev) => {
@@ -1095,6 +1178,11 @@ export function useOrderManagement(
     getTotalMealPlanCount,
     setActivePlanInstanceId,
     removePlanInstance,
+    removePlanInstances,
+    addPlanCopies,
+    removeExtraLine,
+    clearOrder,
+    restoreCart,
     reorderPlanInstances,
     getRemainingCapacity,
     moveItemBetweenPlans,
