@@ -7,6 +7,7 @@ import {
   ArrowRight,
   Crosshair,
   AlertCircle,
+  X,
 } from "lucide-react";
 import {
   CategoryType,
@@ -51,6 +52,12 @@ interface TrayPreviewProps {
    */
   compact?: boolean;
   /**
+   * Rendered inside the phone bottom sheet: the sheet IS the surface, so drop
+   * this panel's own card (no white box inside the beige sheet) and put the
+   * sheet's close button in this header row, level with the title.
+   */
+  sheet?: { onClose: () => void; closeRef?: React.Ref<HTMLButtonElement> };
+  /**
    * Take the customer to the first dish that is short, instead of opening the
    * bag. The bag can only restate the problem; the picker is where it's fixed.
    */
@@ -78,6 +85,7 @@ const TrayPreview: React.FC<TrayPreviewProps> = ({
   compact = false,
   onFixShortDish,
   onOpenBag,
+  sheet,
 }) => {
   // ─── Follow the box you're filling ───
   // With 20+ boxes the panel scrolls independently of the picker, so choosing
@@ -271,7 +279,7 @@ const TrayPreview: React.FC<TrayPreviewProps> = ({
 
   return (
     <div
-      className={`rounded-2xl p-5 transition-colors duration-500 flex flex-col ${
+      className={`flex flex-col ${sheet ? "px-1 pt-1" : "rounded-2xl p-5 transition-colors duration-500"} ${
         // Cap the panel to the viewport so a long list scrolls inside it rather
         // than pushing the pinned CTA off-screen. dvh (not vh) so mobile
         // browser chrome doesn't cut it off.
@@ -281,13 +289,15 @@ const TrayPreview: React.FC<TrayPreviewProps> = ({
         // 7rem left 96px of air on top and 16px underneath, so it read as
         // pinned to the bottom of the screen.
         compact ? "lg:max-h-[calc(100dvh-12rem)]" : ""
-        } ${allComplete
-          ? "bg-gradient-to-br from-green-50 to-emerald-50 border-2 border-green-300 shadow-lg shadow-green-100/50"
-          : "bg-white border border-brand-divider shadow-md"
+        } ${sheet
+          ? ""
+          : allComplete
+            ? "bg-gradient-to-br from-green-50 to-emerald-50 border-2 border-green-300 shadow-lg shadow-green-100/50"
+            : "bg-white border border-brand-divider shadow-md"
         }`}
     >
       {/* Header */}
-      <div className="flex items-center gap-2.5 mb-5 shrink-0">
+      <div className={`flex items-center gap-2.5 shrink-0 ${sheet ? "mb-4" : "mb-5"}`}>
         {allComplete ? (
           <CheckCircle2 size={22} className="text-green-600" />
         ) : (
@@ -307,12 +317,25 @@ const TrayPreview: React.FC<TrayPreviewProps> = ({
         <span
           className={`ml-auto shrink-0 font-poppins text-sm font-medium px-2.5 py-1 rounded-full whitespace-nowrap ${allComplete
             ? "bg-green-200/60 text-green-700"
-            : "bg-brand-secondary text-brand-text/60"
+            : sheet
+              ? "bg-white text-brand-text/60"
+              : "bg-brand-secondary text-brand-text/60"
             }`}
           title={`${completedCount} of ${sortedInstances.length} lunch boxes have all their dishes chosen`}
         >
           {completedCount}/{sortedInstances.length} boxes
         </span>
+        {sheet && (
+          <button
+            ref={sheet.closeRef}
+            type="button"
+            onClick={sheet.onClose}
+            aria-label="Close lunch boxes"
+            className="-mr-1 shrink-0 flex items-center justify-center w-11 h-11 rounded-full text-brand-text/70 hover:text-brand-text hover:bg-brand-divider/40 transition-colors"
+          >
+            <X size={20} />
+          </button>
+        )}
       </div>
 
       <SummaryViewToggle

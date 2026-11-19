@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { ArrowRight, Check, ChevronDown, ChevronUp, Coffee, Package, PackagePlus, X, Zap, Info, Trash2, type LucideIcon } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, ChevronUp, Coffee, Package, PackagePlus, Zap, Info, Trash2, type LucideIcon } from "lucide-react";
 import ConfirmDialog from "../ui/ConfirmDialog";
 import {
   deriveMinimumState,
@@ -1252,22 +1252,14 @@ const CheckALunch: React.FC<CheckALunchProps> = ({
                 className={`fixed inset-x-0 bottom-0 z-50 h-[85dvh] rounded-t-3xl bg-brand-secondary shadow-2xl flex flex-col transition-transform duration-300 [transition-timing-function:cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none ${trayOpen ? "translate-y-0" : "translate-y-full"
                   }`}
               >
-                <div className="relative shrink-0 pt-2.5 pb-1">
+                <div className="shrink-0 pt-2.5 pb-1">
                   <div className="mx-auto w-10 h-1 rounded-full bg-brand-divider" aria-hidden="true" />
-                  <button
-                    ref={trayCloseRef}
-                    type="button"
-                    onClick={() => setTrayOpen(false)}
-                    aria-label="Close lunch boxes"
-                    className="absolute right-2 top-1 flex items-center justify-center w-11 h-11 rounded-full text-brand-text/70 hover:text-brand-text hover:bg-brand-divider/40 transition-colors cursor-pointer"
-                  >
-                    <X size={20} />
-                  </button>
                 </div>
                 <div className="flex-1 overflow-y-auto overscroll-contain px-3 pb-8 pt-1">
                   {sheetContentLive && (
                     <TrayPreview
                       compact
+                      sheet={{ onClose: () => setTrayOpen(false), closeRef: trayCloseRef }}
                       planInstances={planInstances}
                       extras={extras}
                       categoryMinDishQty={plans[0]?.categoryMinDishQty ?? null}
