@@ -6,6 +6,21 @@ A React-based website for Momma Mia Catering -- a food service business offering
 
 ---
 
+## Screenshots
+
+The public ordering flow on the live site, from browsing to checkout.
+
+| | |
+|---|---|
+| ![Home page with the meal categories](docs/screenshots/01-home.webp) | ![Check-A-Lunch service page with its photo carousel](docs/screenshots/02-check-a-lunch.webp) |
+| **Home**: pick a meal category | **Service page**: photos of the meals |
+| ![Choose Your Plan step with bento plans and prices](docs/screenshots/03-choose-a-plan.webp) | ![Pick Your Dishes step with the lunch box summary and dish cards](docs/screenshots/04-pick-your-dishes.webp) |
+| **Choose a plan**: set how many boxes | **Pick your dishes**: fill each lunch box |
+| ![Your Order sheet with a completed box and Proceed to Checkout](docs/screenshots/05-your-order.webp) | ![Checkout page with order summary and delivery details form](docs/screenshots/06-checkout.webp) |
+| **Your order**: review and edit the cart | **Checkout**: delivery details, then payment |
+
+---
+
 ## Tech Stack
 
 - **React 18 + TypeScript** -- Component-driven UI with static type safety
