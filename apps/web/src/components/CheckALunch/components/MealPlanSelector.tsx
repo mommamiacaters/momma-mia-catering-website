@@ -1,7 +1,8 @@
 import React from "react";
-import { Minus, Plus, Check } from "lucide-react";
+import { ArrowDown, Minus, Plus, Check } from "lucide-react";
 import { MealPlanType, MealPlanOrder } from "../../../types";
 import type { MealPlan } from "../../../services/menuService";
+import { pesoAmount } from "../../../constants/orders";
 import { CompositionIcons } from "../../ui/SlotIcons";
 
 interface MealPlanSelectorProps {
@@ -12,9 +13,9 @@ interface MealPlanSelectorProps {
   getPrice: (type: MealPlanType) => number;
   /** Bulk step for the ± buttons — this service's order minimum. */
   bulkStep?: number;
+  /** Phones: jump past the remaining plans to the dish picker. */
+  onPickDishes: () => void;
 }
-
-const peso = (n: number) => `₱${n.toFixed(0)}`;
 
 const MealPlanSelector: React.FC<MealPlanSelectorProps> = ({
   plans,
@@ -23,6 +24,7 @@ const MealPlanSelector: React.FC<MealPlanSelectorProps> = ({
   onQuantityChange,
   getPrice,
   bulkStep = 10,
+  onPickDishes,
 }) => {
   // One press = one order-minimum's worth of boxes, matching the quantity a
   // fresh plan selection already starts at.
@@ -38,9 +40,9 @@ const MealPlanSelector: React.FC<MealPlanSelectorProps> = ({
         const priceLabel =
           plan.pricingMode === "range"
             ? plan.minPrice === plan.maxPrice
-              ? peso(plan.minPrice)
-              : `${peso(plan.minPrice)} – ${peso(plan.maxPrice)}`
-            : peso(getPrice(type));
+              ? pesoAmount(plan.minPrice)
+              : `${pesoAmount(plan.minPrice)} – ${pesoAmount(plan.maxPrice)}`
+            : pesoAmount(getPrice(type));
 
         // Phones (< sm): a compact Grab-style row — the tall centred card
         // filled most of the screen per plan. sm and up keep the card below.
@@ -127,6 +129,16 @@ const MealPlanSelector: React.FC<MealPlanSelectorProps> = ({
                 </button>
               </div>
             )}
+            {isSelected && (
+              <button
+                type="button"
+                onClick={onPickDishes}
+                className="mt-3 w-full min-h-11 flex items-center justify-center gap-2 rounded-xl bg-brand-primary text-white font-poppins text-sm font-semibold active:scale-[0.98] transition-transform"
+              >
+                Pick your dishes
+                <ArrowDown size={16} aria-hidden="true" />
+              </button>
+            )}
           </div>
         );
 
@@ -147,7 +159,8 @@ const MealPlanSelector: React.FC<MealPlanSelectorProps> = ({
             )}
 
             <div
-              className="p-6 text-center"
+              // Inset: the card clips anything drawn outside it.
+              className="p-6 text-center rounded-2xl focus-visible:-outline-offset-4"
               role="button"
               tabIndex={0}
               aria-label={`${type} meal plan - ${plan.description ?? ""} - ${priceLabel} per box`}

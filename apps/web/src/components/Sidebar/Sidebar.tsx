@@ -450,9 +450,11 @@ const ShoppingBagSidebar: React.FC<ShoppingBagSidebarProps> = ({
   };
 
   return (
+    // Hidden once the exit slide ends: a panel parked off-screen still cast its
+    // shadow onto the page and kept its buttons in the tab order.
     <div
-      className={`fixed inset-0 z-50 ${
-        visible ? "" : "pointer-events-none"
+      className={`fixed inset-0 z-50 ${visible ? "" : "pointer-events-none"} ${
+        contentLive ? "" : "invisible"
       }`}
     >
       {/* Backdrop */}
@@ -624,7 +626,7 @@ const ShoppingBagSidebar: React.FC<ShoppingBagSidebarProps> = ({
                         {group.type}
                       </span>
                       <span className="ml-auto shrink-0 font-poppins text-sm font-semibold text-brand-primary tabular-nums">
-                        &#8369;{unitPrice * group.count}
+                        {pesoAmount(unitPrice * group.count)}
                       </span>
                     </div>
                     {aggregateDishes(group.sample.items).map((dish) => (
@@ -658,7 +660,7 @@ const ShoppingBagSidebar: React.FC<ShoppingBagSidebarProps> = ({
                       </p>
                     )}
                     <p className="mt-1.5 font-poppins text-[0.7rem] text-brand-text/70 tabular-nums">
-                      &#8369;{unitPrice} each
+                      {pesoAmount(unitPrice)} each
                     </p>
                     </div>
                     {cartActions && (
@@ -781,7 +783,7 @@ const ShoppingBagSidebar: React.FC<ShoppingBagSidebarProps> = ({
                         #{instanceNum} {instance.type}
                       </h3>
                       <span className="font-poppins text-sm font-semibold text-brand-primary">
-                        &#8369;{getMealPlanPrice(instance.type)}
+                        {pesoAmount(getMealPlanPrice(instance.type))}
                       </span>
                     </div>
 
@@ -1125,7 +1127,7 @@ const ShoppingBagSidebar: React.FC<ShoppingBagSidebarProps> = ({
                 Subtotal
               </span>
               <span className="font-arvo font-bold text-lg text-brand-primary tabular-nums">
-                &#8369;{calculateTotalPrice()}
+                {pesoAmount(calculateTotalPrice())}
               </span>
             </div>
 

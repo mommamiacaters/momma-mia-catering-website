@@ -100,7 +100,7 @@ const FoodCard: React.FC<FoodCardProps> = memo(({
           !
         </div>
       ) : isSelected ? (
-        <div className="hidden sm:flex absolute top-3 right-3 z-10 bg-brand-primary text-white rounded-full w-7 h-7 items-center justify-center shadow-lg animate-[scale-in_0.2s_ease-out]">
+        <div className="hidden sm:flex absolute top-3 right-3 z-10 bg-brand-primary text-white rounded-full w-7 h-7 items-center justify-center shadow-lg motion-safe:animate-[scale-in_0.2s_ease-out]">
           <Check size={14} strokeWidth={3} />
         </div>
       ) : null}

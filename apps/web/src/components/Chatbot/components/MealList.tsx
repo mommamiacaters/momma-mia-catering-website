@@ -1,5 +1,6 @@
 import React from "react";
 import { MenuData, MenuItem } from "../../../services/menuService";
+import { pesoAmount } from "../../../constants/orders";
 
 interface MealListProps {
   service: keyof MenuData;
@@ -30,7 +31,7 @@ const MealList: React.FC<MealListProps> = ({
   const handleMealClick = (meal: MenuItem) => {
     // Add interaction when clicking on a meal item
     addMessage(
-      `I'm interested in: ${meal.name} (₱${meal.price.toFixed(2)})${
+      `I'm interested in: ${meal.name} (${pesoAmount(meal.price)})${
         meal.description ? ` - ${meal.description}` : ""
       }`,
       "user"
@@ -101,7 +102,7 @@ const MealList: React.FC<MealListProps> = ({
               )}
             </div>
             <span className="text-brand-primary font-semibold text-xs font-arvo ml-2 flex-shrink-0">
-              ₱{meal.price.toFixed(2)}
+              {pesoAmount(meal.price)}
             </span>
           </div>
         ))}
