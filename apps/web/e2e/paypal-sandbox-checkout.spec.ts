@@ -95,12 +95,12 @@ test.describe("PayPal sandbox checkout", () => {
     // Delivery step
     await page.locator("input[name=firstName]").fill("Sandbox");
     await page.locator("input[name=lastName]").fill("Test");
-    await page.locator("#ck-email").fill(EMAIL);
-    await page.locator("#ck-phone").fill("09170000000");
-    await page.locator("#ck-date").fill(isoDaysAhead(7));
-    await page.locator("#ck-time").fill("12:00");
-    await page.locator("#ck-address").fill("TEST ORDER - do not fulfil");
-    await page.locator("#ck-requests").fill("SANDBOX TEST - do not fulfil");
+    await page.locator("[name=email]").fill(EMAIL);
+    await page.locator("[name=phone]").fill("09170000000");
+    await page.locator("[name=deliveryDate]").fill(isoDaysAhead(7));
+    await page.locator("[name=deliveryTime]").fill("12:00");
+    await page.locator("[name=deliveryAddress]").fill("TEST ORDER - do not fulfil");
+    await page.locator("[name=specialRequests]").fill("SANDBOX TEST - do not fulfil");
     await page.getByRole("button", { name: /Continue to Payment/ }).click();
 
     // Payment step -> PayPal
@@ -162,7 +162,7 @@ test.describe("PayPal sandbox checkout", () => {
     void context;
 
     await expect(page.getByRole("heading", { name: /Thank you for your order/i })).toBeVisible({ timeout: 120_000 });
-    const ref = (await page.locator("text=Order Reference:").locator("span").first().textContent())?.trim() ?? "";
+    const ref = (await page.getByText("Order reference", { exact: true }).locator("xpath=following-sibling::p").textContent())?.trim() ?? "";
     console.log(`ORDER_REF=${ref} EMAIL=${EMAIL} URL=${page.url()}`);
     await testInfo.attach("order-ref", { body: `${ref}\n${page.url()}`, contentType: "text/plain" });
     await page.screenshot({ path: testInfo.outputPath("confirmation.png"), fullPage: true });

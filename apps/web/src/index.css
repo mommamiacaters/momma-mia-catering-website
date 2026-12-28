@@ -10,16 +10,33 @@ body {
   line-height: 1.6;
 }
 
-/* Smooth scrolling */
-html {
-  scroll-behavior: smooth;
+/* Smooth scrolling. Gated here because scrollTo({ behavior: "auto" }) defers to
+   this property, so an unconditional `smooth` would override reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
 }
 
-/* Custom focus styles */
+/* Text fields show focus with their own border and ring. */
 input:focus,
-textarea:focus,
-button:focus {
+textarea:focus {
   outline: none;
+}
+
+/* Keyboard focus ring; mouse clicks don't trigger it. It sits in the base layer
+   at low specificity, so a component with its own ring (`focus:outline-none`)
+   still wins. Dark brown, because the brand orange is too faint on cream. */
+@layer base {
+  :where(button, a, [role='button']):focus-visible {
+    outline: 2px solid theme('colors.brand-text');
+    outline-offset: 2px;
+  }
+
+  /* The orange header. */
+  :where(nav) :where(button, a):focus-visible {
+    outline-color: #fff;
+  }
 }
 
 /* Arvo font utility classes */

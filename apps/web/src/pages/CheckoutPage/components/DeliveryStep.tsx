@@ -1,19 +1,93 @@
-import React from "react";
-import { ArrowRight } from "lucide-react";
+import React, { useRef, useState } from "react";
+import { AlertCircle, ArrowRight, Loader2 } from "lucide-react";
 import type { CheckoutFormData } from "../../../types";
 import { sanitizeText, sanitizeEmail } from "../../../utils/validation";
+import { detailError, todayInManila } from "../../../utils/checkoutDetails";
 
+type FieldName = keyof CheckoutFormData;
+
+// 16px on phones: iOS Safari zooms the page into any smaller input.
 const INPUT_CLASS =
-  "w-full px-4 py-2.5 border border-brand-divider rounded-lg font-poppins text-sm focus:border-brand-primary focus:ring-1 focus:ring-brand-primary focus:outline-none transition-colors";
+  "w-full px-4 py-2.5 min-h-11 border rounded-lg font-poppins text-base sm:text-sm focus:ring-1 focus:outline-none transition-colors";
+
+/** Order matters: the first invalid one gets the focus on submit. */
+const REQUIRED_FIELDS: FieldName[] = [
+  "firstName",
+  "lastName",
+  "email",
+  "phone",
+  "deliveryDate",
+  "deliveryAddress",
+];
+
+interface FieldProps {
+  name: FieldName;
+  label: string;
+  required?: boolean;
+  error?: string | null;
+  children: (props: {
+    id: string;
+    name: FieldName;
+    className: string;
+    "aria-invalid": boolean;
+    "aria-describedby": string | undefined;
+    "aria-required": boolean;
+  }) => React.ReactNode;
+}
+
+const Field: React.FC<FieldProps> = ({ name, label, required = false, error, children }) => {
+  const id = `ck-${name}`;
+  return (
+    <div>
+      <label
+        htmlFor={id}
+        className="block text-sm font-poppins font-medium text-brand-text mb-1.5"
+      >
+        {label}{" "}
+        {required ? (
+          <span className="text-red-500" aria-hidden="true">
+            *
+          </span>
+        ) : (
+          <span className="font-normal text-brand-text/70">(optional)</span>
+        )}
+      </label>
+      {children({
+        id,
+        name,
+        className: `${INPUT_CLASS} ${
+          error
+            ? "border-red-500 focus:border-red-500 focus:ring-red-500"
+            : "border-brand-divider focus:border-brand-primary focus:ring-brand-primary"
+        }`,
+        "aria-invalid": !!error,
+        "aria-describedby": error ? `${id}-error` : undefined,
+        "aria-required": required,
+      })}
+      {error && (
+        <p id={`${id}-error`} className="mt-1.5 font-poppins text-sm text-red-600">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+};
 
 interface Props {
   formData: CheckoutFormData;
   onChange: (data: CheckoutFormData) => void;
   onContinue: () => void;
+  /** The live order-rules check is running. */
+  isChecking: boolean;
+  /** Why the last attempt to continue failed. */
+  error: string | null;
 }
 
-const DeliveryStep: React.FC<Props> = ({ formData, onChange, onContinue }) => {
-  const todayStr = new Date().toISOString().split("T")[0];
+const DeliveryStep: React.FC<Props> = ({ formData, onChange, onContinue, isChecking, error }) => {
+  const formRef = useRef<HTMLFormElement>(null);
+  // A field is only judged once the customer has left it (or tried to submit).
+  const [touched, setTouched] = useState<Partial<Record<FieldName, boolean>>>({});
+  const errorFor = (name: FieldName) => (touched[name] ? detailError(name, formData) : null);
 
   const handleInputChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
@@ -26,6 +100,8 @@ const DeliveryStep: React.FC<Props> = ({ formData, onChange, onContinue }) => {
     e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>
   ) => {
     const { name, value } = e.target;
+    // Tabbing through an empty field isn't a mistake yet; submit catches it.
+    if (value.trim()) setTouched((t) => ({ ...t, [name]: true }));
     if (name === "email") {
       onChange({ ...formData, [name]: sanitizeEmail(value) });
     } else if (name !== "deliveryDate" && name !== "deliveryTime") {
@@ -35,164 +111,157 @@ const DeliveryStep: React.FC<Props> = ({ formData, onChange, onContinue }) => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isChecking) return;
+    setTouched(Object.fromEntries(REQUIRED_FIELDS.map((f) => [f, true])));
+    const firstBad = REQUIRED_FIELDS.find((f) => detailError(f, formData));
+    if (firstBad) {
+      formRef.current?.querySelector<HTMLElement>(`[name="${firstBad}"]`)?.focus();
+      return;
+    }
     onContinue();
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5">
-      {/* Name Row */}
-      <div>
-        <label className="block text-sm font-poppins font-medium text-brand-text mb-1.5">
-          Name <span className="text-red-500">*</span>
-        </label>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+    // noValidate: our messages say how to fix the field, the browser's don't.
+    <form ref={formRef} onSubmit={handleSubmit} noValidate className="space-y-5">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-4">
+        <Field name="firstName" label="First name" required error={errorFor("firstName")}>
+          {(p) => (
+            <input
+              {...p}
+              type="text"
+              autoComplete="given-name"
+              value={formData.firstName}
+              onChange={handleInputChange}
+              onBlur={handleBlur}
+            />
+          )}
+        </Field>
+        <Field name="lastName" label="Last name" required error={errorFor("lastName")}>
+          {(p) => (
+            <input
+              {...p}
+              type="text"
+              autoComplete="family-name"
+              value={formData.lastName}
+              onChange={handleInputChange}
+              onBlur={handleBlur}
+            />
+          )}
+        </Field>
+      </div>
+
+      <Field name="email" label="Email" required error={errorFor("email")}>
+        {(p) => (
           <input
-            type="text"
-            name="firstName"
-            placeholder="First Name"
-            value={formData.firstName}
+            {...p}
+            type="email"
+            autoComplete="email"
+            value={formData.email}
             onChange={handleInputChange}
             onBlur={handleBlur}
-            className={INPUT_CLASS}
-            required
           />
+        )}
+      </Field>
+
+      <Field name="phone" label="Phone" required error={errorFor("phone")}>
+        {(p) => (
           <input
-            type="text"
-            name="lastName"
-            placeholder="Last Name"
-            value={formData.lastName}
+            {...p}
+            type="tel"
+            autoComplete="tel"
+            value={formData.phone}
             onChange={handleInputChange}
             onBlur={handleBlur}
-            className={INPUT_CLASS}
-            required
           />
-        </div>
+        )}
+      </Field>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-4">
+        <Field name="deliveryDate" label="Delivery date" required error={errorFor("deliveryDate")}>
+          {(p) => (
+            <input
+              {...p}
+              type="date"
+              min={todayInManila()}
+              value={formData.deliveryDate}
+              onChange={handleInputChange}
+              onBlur={handleBlur}
+            />
+          )}
+        </Field>
+        <Field name="deliveryTime" label="Preferred time">
+          {(p) => (
+            <input
+              {...p}
+              type="time"
+              value={formData.deliveryTime}
+              onChange={handleInputChange}
+            />
+          )}
+        </Field>
       </div>
 
-      {/* Email */}
-      <div>
-        <label
-          htmlFor="ck-email"
-          className="block text-sm font-poppins font-medium text-brand-text mb-1.5"
-        >
-          Email <span className="text-red-500">*</span>
-        </label>
-        <input
-          type="email"
-          name="email"
-          id="ck-email"
-          value={formData.email}
-          onChange={handleInputChange}
-          onBlur={handleBlur}
-          className={INPUT_CLASS}
-          required
-        />
-      </div>
-
-      {/* Phone */}
-      <div>
-        <label
-          htmlFor="ck-phone"
-          className="block text-sm font-poppins font-medium text-brand-text mb-1.5"
-        >
-          Phone <span className="text-red-500">*</span>
-        </label>
-        <input
-          type="tel"
-          name="phone"
-          id="ck-phone"
-          value={formData.phone}
-          onChange={handleInputChange}
-          onBlur={handleBlur}
-          className={INPUT_CLASS}
-          required
-        />
-      </div>
-
-      {/* Date & Time Row */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div>
-          <label
-            htmlFor="ck-date"
-            className="block text-sm font-poppins font-medium text-brand-text mb-1.5"
-          >
-            Delivery Date <span className="text-red-500">*</span>
-          </label>
+      <Field
+        name="deliveryAddress"
+        label="Delivery address"
+        required
+        error={errorFor("deliveryAddress")}
+      >
+        {(p) => (
           <input
-            type="date"
-            name="deliveryDate"
-            id="ck-date"
-            min={todayStr}
-            value={formData.deliveryDate}
+            {...p}
+            type="text"
+            autoComplete="street-address"
+            value={formData.deliveryAddress}
             onChange={handleInputChange}
-            className={INPUT_CLASS}
-            required
+            onBlur={handleBlur}
           />
-        </div>
-        <div>
-          <label
-            htmlFor="ck-time"
-            className="block text-sm font-poppins font-medium text-brand-text mb-1.5"
-          >
-            Preferred Time
-          </label>
-          <input
-            type="time"
-            name="deliveryTime"
-            id="ck-time"
-            value={formData.deliveryTime}
+        )}
+      </Field>
+
+      <Field name="specialRequests" label="Special requests">
+        {(p) => (
+          <textarea
+            {...p}
+            className={`${p.className} resize-none`}
+            rows={3}
+            value={formData.specialRequests}
             onChange={handleInputChange}
-            className={INPUT_CLASS}
+            onBlur={handleBlur}
           />
+        )}
+      </Field>
+
+      {/* Beside the button that caused it: at the top of the form it was off
+          screen on a phone, so a failed check looked like a dead button. */}
+      {error && !isChecking && (
+        <div role="alert" className="flex items-start gap-2 rounded-lg bg-red-50 p-3">
+          <AlertCircle size={16} className="mt-0.5 shrink-0 text-red-500" />
+          <p className="font-poppins text-sm text-red-600">{error}</p>
         </div>
-      </div>
+      )}
 
-      {/* Address */}
-      <div>
-        <label
-          htmlFor="ck-address"
-          className="block text-sm font-poppins font-medium text-brand-text mb-1.5"
-        >
-          Delivery Address <span className="text-red-500">*</span>
-        </label>
-        <input
-          type="text"
-          name="deliveryAddress"
-          id="ck-address"
-          value={formData.deliveryAddress}
-          onChange={handleInputChange}
-          onBlur={handleBlur}
-          className={INPUT_CLASS}
-          required
-        />
-      </div>
-
-      {/* Special Requests */}
-      <div>
-        <label
-          htmlFor="ck-requests"
-          className="block text-sm font-poppins font-medium text-brand-text mb-1.5"
-        >
-          Special Requests
-        </label>
-        <textarea
-          name="specialRequests"
-          id="ck-requests"
-          rows={3}
-          value={formData.specialRequests}
-          onChange={handleInputChange}
-          onBlur={handleBlur}
-          className={`${INPUT_CLASS} resize-none`}
-        />
-      </div>
-
-      {/* Continue */}
       <button
         type="submit"
-        className="w-full flex items-center justify-center gap-2.5 py-3.5 rounded-xl font-poppins font-semibold text-sm bg-gradient-to-r from-brand-primary to-brand-accent text-white shadow-lg shadow-brand-primary/25 hover:shadow-xl hover:-translate-y-0.5 active:scale-[0.98] transition-all"
+        aria-disabled={isChecking}
+        className={`w-full flex items-center justify-center gap-2.5 py-3.5 rounded-xl font-poppins font-semibold text-sm bg-gradient-to-r from-brand-primary to-brand-accent text-white shadow-lg shadow-brand-primary/25 transition-all ${
+          isChecking
+            ? "opacity-70 cursor-wait"
+            : "hover:shadow-xl hover:-translate-y-0.5 active:scale-[0.98]"
+        }`}
       >
-        Continue to Payment
-        <ArrowRight size={16} />
+        {isChecking ? (
+          <>
+            <Loader2 size={16} className="animate-spin" />
+            Checking your order&hellip;
+          </>
+        ) : (
+          <>
+            Continue to Payment
+            <ArrowRight size={16} />
+          </>
+        )}
       </button>
     </form>
   );

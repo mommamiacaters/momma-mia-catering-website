@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ShoppingBag as ShoppingBagIcon } from "lucide-react";
 import ShoppingBagSidebar, { type CartEditActions } from "../Sidebar/Sidebar";
 import type {
@@ -55,9 +55,18 @@ const ShoppingBag: React.FC<ShoppingBagProps> = ({
 }) => {
   const [isShoppingBagOpen, setIsShoppingBagOpen] = useState(false);
 
-  if (!isVisible) return null;
-
+  // Bumped whenever the count changes after mount; as the badge's key it replays
+  // the pop. Zero means a fresh or restored cart, which arrives without one.
   const itemCount = getTotalMealPlanCount();
+  const prevCount = useRef(itemCount);
+  const [popKey, setPopKey] = useState(0);
+  useEffect(() => {
+    if (prevCount.current === itemCount) return;
+    prevCount.current = itemCount;
+    setPopKey((k) => k + 1);
+  }, [itemCount]);
+
+  if (!isVisible) return null;
 
   return (
     <>
@@ -74,7 +83,12 @@ const ShoppingBag: React.FC<ShoppingBagProps> = ({
         />
         <span className="hidden sm:inline">Your Order</span>
         {itemCount > 0 && (
-          <span className="bg-brand-primary text-white rounded-full min-w-[1.5rem] h-6 px-2 flex items-center justify-center text-xs font-bold tabular-nums">
+          <span
+            key={popKey}
+            className={`bg-brand-primary text-white rounded-full min-w-[1.5rem] h-6 px-2 flex items-center justify-center text-xs font-bold tabular-nums ${
+              popKey > 0 ? "motion-safe:animate-badge-pop" : ""
+            }`}
+          >
             {itemCount}
           </span>
         )}

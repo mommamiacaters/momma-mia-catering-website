@@ -434,6 +434,13 @@ const CheckALunch: React.FC<CheckALunchProps> = ({
     }
   };
 
+  const scrollToDishPicker = () => {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document
+      .getElementById("dish-picker-section")
+      ?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  };
+
   const jumpToNextSection = () => {
     if (nextSection) goToCategory(nextSection.key);
   };
@@ -637,6 +644,7 @@ const CheckALunch: React.FC<CheckALunchProps> = ({
           onSelect={onMealPlanSelect}
           onQuantityChange={onMealPlanQuantityChange}
           getPrice={getMealPlanPrice}
+          onPickDishes={scrollToDishPicker}
         />
       </section>
 
@@ -667,7 +675,8 @@ const CheckALunch: React.FC<CheckALunchProps> = ({
 
             <section
               id="dish-picker-section"
-              className="order-1 lg:order-2 lg:col-span-2 min-w-0 mb-10"
+              // scroll-mt clears the fixed bag button.
+              className="order-1 lg:order-2 lg:col-span-2 min-w-0 mb-10 scroll-mt-20 lg:scroll-mt-6"
             >
               <div className="flex items-center gap-3 mb-8">
                 <span className="flex items-center justify-center w-9 h-9 rounded-full bg-brand-primary/10 text-brand-primary ring-2 ring-brand-primary/30 font-poppins text-sm font-bold shrink-0">
@@ -1207,7 +1216,7 @@ const CheckALunch: React.FC<CheckALunchProps> = ({
                     style={{ width: `${dishSlots ? Math.round((dishesPlaced / dishSlots) * 100) : 0}%` }}
                   />
                 </div>
-                <span className="flex items-center gap-3 px-4 py-2.5 pr-24 min-h-[56px]">
+                <span className="flex items-center gap-3 px-4 py-2.5 min-h-[56px]">
                   <span
                     className={`flex items-center justify-center w-10 h-10 rounded-full shrink-0 ${boxesDone === planInstances.length
                         ? "bg-green-100 text-green-700"

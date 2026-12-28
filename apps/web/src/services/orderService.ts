@@ -163,6 +163,9 @@ export async function createPendingOrder(
   };
 }
 
+/** The request got no answer, so nobody knows whether the server acted on it. */
+class NoResponseError extends Error {}
+
 /**
  * Call one of the PayPal Edge Functions with the anon key. In sandbox mode
  * (local dev only) the -sandbox slugs are used, unlocked by the test key —
@@ -194,6 +197,9 @@ async function callPayPalFn<T>(
       }
     }
     console.error(`${slug} failed:`, error.message, detail);
+    if (typeof ctx?.json !== "function") {
+      throw new NoResponseError("We couldn't reach PayPal. Please try again.");
+    }
     throw new Error(detail ?? "We couldn't reach PayPal. Please try again.");
   }
   if (!data) throw new Error("PayPal returned an empty response. Please try again.");
@@ -209,26 +215,55 @@ async function callPayPalFn<T>(
  * one the database computed.
  */
 export async function startPayPalPayment(pending: PendingOrder): Promise<string> {
-  const res = await callPayPalFn<{ paypal_order_id: string }>("paypal-create-order", {
-    order_id: pending.orderId,
-    order_ref: pending.orderRef,
-  });
-  return res.paypal_order_id;
+  try {
+    const res = await callPayPalFn<{ paypal_order_id: string }>("paypal-create-order", {
+      order_id: pending.orderId,
+      order_ref: pending.orderRef,
+    });
+    return res.paypal_order_id;
+  } catch (e) {
+    // The server refuses to reopen an order that is already settled. That is
+    // the guard against paying twice, so say so in the customer's terms.
+    if (e instanceof Error && /not awaiting payment/i.test(e.message)) {
+      throw new Error(
+        `This order looks like it's already paid, so we haven't charged you again. Please contact us with reference ${pending.orderRef}.`,
+      );
+    }
+    throw e;
+  }
 }
 
 /**
  * Capture an approved payment and mark the order paid. The Edge Function
  * verifies the captured amount against the stored total before it commits,
  * and stamping the order paid is what releases the confirmation emails.
+ *
+ * A lost response is asked for once more. That is safe: an order already marked
+ * paid is returned as paid, and PayPal answers a repeated capture (same request
+ * id) with the first result instead of charging again.
  */
 export async function capturePayPalPayment(
   pending: PendingOrder,
 ): Promise<{ orderRef: string }> {
-  const res = await callPayPalFn<{ order_ref: string; status: string }>(
-    "paypal-capture-order",
-    { order_id: pending.orderId, order_ref: pending.orderRef },
-  );
-  return { orderRef: res.order_ref };
+  const capture = () =>
+    callPayPalFn<{ order_ref: string; status: string }>("paypal-capture-order", {
+      order_id: pending.orderId,
+      order_ref: pending.orderRef,
+    });
+  try {
+    const res = await capture().catch(async (e) => {
+      if (!(e instanceof NoResponseError)) throw e;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      return capture();
+    });
+    return { orderRef: res.order_ref };
+  } catch (e) {
+    if (!(e instanceof NoResponseError)) throw e;
+    // The buyer approved it, so "try again" would invite a second payment.
+    throw new Error(
+      `Your payment may have gone through, but we couldn't confirm it. Please don't pay again. Contact us with reference ${pending.orderRef} and we'll check it.`,
+    );
+  }
 }
 
 
@@ -287,7 +322,7 @@ export async function submitOrder(data: OrderSubmission): Promise<{ orderRef: st
 
   // 2) Create the order server-side. No provider argument: this is the legacy
   //    manual_proof path and the emails fire on creation.
-  const { data: result, error } = await supabase.rpc("create_order", {
+  const { data: result, error, status } = await supabase.rpc("create_order", {
     p_items: [...toOrderLines(order), ...extrasToOrderLines(order)] as unknown as never,
     p_customer: {
       first_name: customer.firstName,
@@ -308,6 +343,13 @@ export async function submitOrder(data: OrderSubmission): Promise<{ orderRef: st
     // Keep the raw Postgres text for the console; never render it. The customer
     // may already have paid in their bank app, so the mapped copy says so.
     console.error("create_order failed:", error.message);
+    // Status 0 is no response at all: the order may well have been saved, and
+    // sending it again would create a second one.
+    if (status === 0) {
+      throw new Error(
+        `We lost the connection before your order was confirmed, so it may already be with us. Please don't pay or submit again. If no confirmation email arrives in a few minutes, contact us with reference ${orderRef}.`,
+      );
+    }
     throw new Error(mapOrderError(error.message, { mayHavePaid: true }));
   }
 
