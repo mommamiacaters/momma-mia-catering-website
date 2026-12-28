@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useLocation, useNavigate, Link } from "react-router-dom";
-import { CheckCircle, ArrowLeft, Package, AlertCircle } from "lucide-react";
+import { ArrowLeft, Package, AlertCircle } from "lucide-react";
 import type {
   ExtraSelection,
   MealPlanOrder,
@@ -8,6 +8,7 @@ import type {
   CheckoutFormData,
   PlanInstance,
   CheckoutStep,
+  PaymentMethod,
   PaymentProof,
 } from "../../types";
 import {
@@ -40,6 +41,8 @@ import SummaryViewToggle, { type SummaryView } from "../../components/ui/Summary
 import StepIndicator from "./components/StepIndicator";
 import DeliveryStep from "./components/DeliveryStep";
 import PaymentStep from "./components/PaymentStep";
+import OrderConfirmation, { type ConfirmedOrder } from "./components/OrderConfirmation";
+import { clearDetails, loadDetails, saveDetails } from "../../utils/checkoutDetails";
 
 interface CheckoutState {
   mealPlanOrders: MealPlanOrder[];
@@ -110,29 +113,33 @@ const CATEGORY_ORDER = PLAN_SLOTS;
 const CheckoutPage: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
-  const orderState = location.state as CheckoutState | null;
-  const effectiveState = orderState ?? findCartInSession();
+  const routeState = location.state as
+    | (CheckoutState & { confirmed?: undefined })
+    | { confirmed: ConfirmedOrder }
+    | null;
+  // Once placed, the history entry holds the confirmation INSTEAD of the cart,
+  // so refreshing the thank-you page can't bring back a payable checkout.
+  const confirmed = routeState?.confirmed ?? null;
+  const effectiveState = confirmed
+    ? null
+    : ((routeState as CheckoutState | null) ?? findCartInSession());
 
   // ─── Wizard state ───
   const [currentStep, setCurrentStep] = useState<CheckoutStep>("delivery");
-  const [formData, setFormData] = useState<CheckoutFormData>({
-    firstName: "",
-    lastName: "",
-    email: "",
-    phone: "",
-    deliveryDate: "",
-    deliveryTime: "",
-    deliveryAddress: "",
-    specialRequests: "",
-  });
+  const [formData, setFormData] = useState<CheckoutFormData>(loadDetails);
+  const updateFormData = (next: CheckoutFormData) => {
+    setFormData(next);
+    saveDetails(next);
+  };
   // QR path: the uploaded receipt screenshot.
   const [paymentProof, setPaymentProof] = useState<PaymentProof | null>(null);
   // PayPal path: the order row, created and priced server-side the moment
   // PayPal is opened. Held so a cancelled payment can be retried against the
   // SAME order instead of creating a second one for the same cart.
   const [pendingOrder, setPendingOrder] = useState<PendingOrder | null>(null);
-  const [status, setStatus] = useState<"idle" | "submitting" | "success" | "error">("idle");
-  const [orderRef, setOrderRef] = useState("");
+  // True once the buyer has approved a payment for `pendingOrder`.
+  const approvedRef = useRef(false);
+  const [status, setStatus] = useState<"idle" | "submitting" | "error">("idle");
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   // Honeypot field
@@ -187,10 +194,15 @@ const CheckoutPage: React.FC = () => {
    * raising the minimum mid-session can't strand a customer who has already
    * paid. Runs before the payment QR is shown and again before the receipt is
    * uploaded.
+   *
+   * Returns the problem, or null when the order is good. `canRetry` separates a
+   * dropped connection from an order that breaks a rule. It is returned rather
+   * than only stored because a caller reading state straight after the await
+   * sees the value from before the check. The text says nothing about money:
+   * only the caller knows whether the customer may already have paid.
    */
-  const verifyMinimum = async (): Promise<boolean> => {
+  const verifyMinimum = async (): Promise<{ text: string; canRetry: boolean } | null> => {
     setChecking(true);
-    setGateError(null);
     try {
       const cartPlans = effectiveState?.planInstances ?? [];
       const cartExtras = effectiveState?.extras ?? [];
@@ -212,10 +224,10 @@ const CheckoutPage: React.FC = () => {
         typeof raw === "number" && Number.isInteger(raw) && raw >= 0 ? raw : 0;
       const live = liveCatMin.minBoxes ?? liveDefault;
       if (boxes > 0 && boxes < live) {
-        setGateError(
-          `The minimum order size is ${live} lunch boxes. Your order has ${boxes}. Please go back and add ${live - boxes} more — nothing has been charged.`,
-        );
-        return false;
+        return {
+          text: `The minimum order size is ${live} lunch boxes. Your order has ${boxes}, so it needs ${live - boxes} more.`,
+          canRetry: false,
+        };
       }
       // Same fresh read for the per-dish floor — INCLUDING the per-dish
       // overrides. The cart's minQty snapshots can be a day stale, and this
@@ -248,36 +260,30 @@ const CheckoutPage: React.FC = () => {
       );
       if (boxes > 0 && liveDishMin.violations.length > 0) {
         const v = liveDishMin.violations[0];
-        setGateError(
-          `Each dish needs at least ${v.required} servings once it's in your order. "${v.name}" has ${v.current} — please go back and add ${v.remaining} more, or take it out. Nothing has been charged.`,
-        );
-        return false;
+        return {
+          text: `Each dish needs at least ${v.required} servings once it's in your order. "${v.name}" has ${v.current}, so add ${v.remaining} more or take it out.`,
+          canRetry: false,
+        };
       }
-      return true;
+      return null;
     } catch {
-      setGateError(
-        "We couldn't confirm this store's order rules just now. Please check your connection and try again — nothing has been charged.",
-      );
-      return false;
+      return {
+        text: "We couldn't confirm this store's order rules just now. Please check your connection and try again.",
+        canRetry: true,
+      };
     } finally {
       setChecking(false);
     }
   };
 
-  // Redirect if no order state
+  // Redirect if there is nothing to check out and nothing just placed
   useEffect(() => {
-    if (!effectiveState) {
+    if (!effectiveState && !confirmed) {
       navigate("/meals", { replace: true });
     }
-  }, [effectiveState, navigate]);
+  }, [effectiveState, confirmed, navigate]);
 
-  // Auto-redirect after success
-  useEffect(() => {
-    if (status !== "success") return;
-    const timer = setTimeout(() => navigate("/meals"), 10000);
-    return () => clearTimeout(timer);
-  }, [status, navigate]);
-
+  if (confirmed) return <OrderConfirmation order={confirmed} />;
   if (!effectiveState) return null;
 
   const { mealPlanOrders, selectedItems, planInstances, subtotal } = effectiveState;
@@ -300,7 +306,12 @@ const CheckoutPage: React.FC = () => {
   // the rule from being enforced only after the customer has already paid.
   const handleContinueToPayment = async () => {
     if (checking) return;
-    if (!(await verifyMinimum())) return;
+    setGateError(null);
+    const problem = await verifyMinimum();
+    if (problem) {
+      setGateError(`${problem.text} Nothing has been charged.`);
+      return;
+    }
     setCurrentStep("payment");
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -310,10 +321,28 @@ const CheckoutPage: React.FC = () => {
     // Going back can change the cart or the delivery details, so the priced
     // order that was created for the previous state must not be paid against.
     // It stays in the database as an abandoned awaiting_payment row, which is
-    // exactly what it is.
-    setPendingOrder(null);
+    // exactly what it is. The exception is an order whose payment was approved
+    // but not confirmed: it may be paid, and only paying against that SAME
+    // order lets the server refuse a second charge.
+    if (!approvedRef.current) setPendingOrder(null);
     setSubmitError(null);
     window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  /** Order placed: forget the cart and the typed details, show the thank-you page. */
+  const finishOrder = (orderRef: string, method: PaymentMethod) => {
+    recordSubmission();
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const key = sessionStorage.key(i);
+      if (key?.startsWith("cart:")) sessionStorage.removeItem(key);
+    }
+    clearDetails();
+    navigate("/checkout", {
+      replace: true,
+      state: { confirmed: { orderRef, email: formData.email, method } },
+    });
+    // Instant: a smooth scroll left the reference off screen as the page appeared.
+    window.scrollTo({ top: 0, behavior: "instant" });
   };
 
   /**
@@ -323,10 +352,13 @@ const CheckoutPage: React.FC = () => {
    * receipt by eye.
    */
   const handleSubmit = async () => {
-    // Honeypot check — silently fake success if filled
+    // Honeypot check. Never fake a success here: a browser extension can fill
+    // the hidden field too, and that customer would be left with a made-up
+    // reference and no order.
     if (honeypot) {
-      setStatus("success");
-      setOrderRef("MM-00000000-0000-0000");
+      setSubmitError(
+        "We couldn't send your order, so it hasn't been placed. If you've already paid, don't pay again.",
+      );
       return;
     }
 
@@ -344,8 +376,15 @@ const CheckoutPage: React.FC = () => {
 
     // Re-check before the proof upload so a doomed order never orphans a blob
     // in the payment-proofs bucket.
-    if (!(await verifyMinimum())) {
-      setSubmitError(gateError);
+    setSubmitError(null);
+    const problem = await verifyMinimum();
+    if (problem) {
+      // They have most likely paid by now, so say what happened to the order.
+      setSubmitError(
+        problem.canRetry
+          ? `${problem.text} Your order hasn't been sent yet. If you've already paid, don't pay again: your receipt is still attached here.`
+          : `${problem.text} Your order hasn't been sent. If you've already paid, don't pay again.`,
+      );
       return;
     }
 
@@ -353,7 +392,6 @@ const CheckoutPage: React.FC = () => {
     setSubmitError(null);
 
     const ref = generateSecureOrderRef();
-    setOrderRef(ref);
 
     try {
       const { orderRef: savedRef } = await submitOrder({
@@ -381,16 +419,7 @@ const CheckoutPage: React.FC = () => {
         },
       });
 
-      setOrderRef(savedRef);
-      setStatus("success");
-      setCurrentStep("confirmation");
-      recordSubmission();
-
-      // Clear all cart entries from sessionStorage
-      for (let i = sessionStorage.length - 1; i >= 0; i--) {
-        const key = sessionStorage.key(i);
-        if (key?.startsWith("cart:")) sessionStorage.removeItem(key);
-      }
+      finishOrder(savedRef, "qr");
     } catch (e) {
       // Bind the error — a bare catch made a correctly-firing server rejection
       // indistinguishable from a network failure. submitOrder has already
@@ -427,11 +456,9 @@ const CheckoutPage: React.FC = () => {
 
     // Re-check the order minimum against live settings before anything is
     // created — the admin may have changed it while this tab sat open.
-    if (!(await verifyMinimum())) {
-      throw new Error(gateError ?? "Your order doesn't meet the minimum yet.");
-    }
-
     setSubmitError(null);
+    const problem = await verifyMinimum();
+    if (problem) throw new Error(`${problem.text} Nothing has been charged.`);
 
     // Reuse the order from a cancelled attempt: same cart, same row, and the
     // Edge Function returns the same PayPal order for it.
@@ -457,7 +484,6 @@ const CheckoutPage: React.FC = () => {
         orderRef: generateSecureOrderRef(),
       });
       setPendingOrder(pending);
-      setOrderRef(pending.orderRef);
     }
 
     return startPayPalPayment(pending);
@@ -475,19 +501,11 @@ const CheckoutPage: React.FC = () => {
       );
     }
 
+    approvedRef.current = true;
     setStatus("submitting");
     try {
       const { orderRef: ref } = await capturePayPalPayment(pendingOrder);
-      setOrderRef(ref);
-      setStatus("success");
-      setCurrentStep("confirmation");
-      recordSubmission();
-
-      // Clear all cart entries from sessionStorage
-      for (let i = sessionStorage.length - 1; i >= 0; i--) {
-        const key = sessionStorage.key(i);
-        if (key?.startsWith("cart:")) sessionStorage.removeItem(key);
-      }
+      finishOrder(ref, "paypal");
     } catch (e) {
       setStatus("error");
       // Re-thrown so PaymentStep can show it next to the buttons; the copy is
@@ -711,62 +729,11 @@ const CheckoutPage: React.FC = () => {
       <div className="flex items-center justify-between pt-3 border-t border-brand-divider">
         <span className="font-poppins text-sm text-brand-text/50">Subtotal</span>
         <span className="font-arvo font-bold text-xl text-brand-primary tabular-nums">
-          &#8369;{subtotal}
+          {pesoAmount(subtotal)}
         </span>
       </div>
     </div>
   );
-
-  // ─── SUCCESS VIEW ───
-  if (status === "success") {
-    return (
-      <div className="min-h-screen bg-brand-secondary flex items-center justify-center px-4">
-        <div className="bg-white rounded-2xl shadow-lg p-8 md:p-12 max-w-lg w-full text-center">
-          <div className="mx-auto w-20 h-20 rounded-full bg-green-100 flex items-center justify-center mb-6 animate-[scale-in_0.4s_ease-out]">
-            <CheckCircle size={40} className="text-green-600" />
-          </div>
-
-          <h1 className="font-arvo font-bold text-2xl md:text-3xl text-brand-text mb-3">
-            Thank you for your order!
-          </h1>
-
-          <p className="font-poppins text-brand-text/60 text-sm mb-2">
-            Order Reference:{" "}
-            <span className="font-semibold text-brand-primary">{orderRef}</span>
-          </p>
-
-          <p className="font-poppins text-brand-text/60 text-sm mb-2">
-            Payment receipt received — we'll verify it shortly.
-          </p>
-
-          <p className="font-poppins text-brand-text/60 text-sm mb-8">
-            We've sent a confirmation to{" "}
-            <span className="font-medium">{formData.email}</span>. Our team will
-            reach out to confirm the details.
-          </p>
-
-          <div className="flex flex-col sm:flex-row gap-3 justify-center">
-            <Link
-              to="/meals"
-              className="px-6 py-2.5 bg-gradient-to-r from-brand-primary to-brand-accent text-white font-poppins font-semibold text-sm rounded-xl hover:shadow-lg transition-all"
-            >
-              Browse More Services
-            </Link>
-            <Link
-              to="/contact"
-              className="px-6 py-2.5 border border-brand-primary/20 text-brand-primary font-poppins font-medium text-sm rounded-xl hover:bg-brand-primary/5 transition-colors"
-            >
-              Contact Us
-            </Link>
-          </div>
-
-          <p className="font-poppins text-xs text-brand-text/30 mt-6">
-            Redirecting to home in a few seconds...
-          </p>
-        </div>
-      </div>
-    );
-  }
 
   // ─── CHECKOUT WIZARD ───
   return (
@@ -797,9 +764,12 @@ const CheckoutPage: React.FC = () => {
         >
           <input
             type="text"
-            name="company"
+            // Not a name autofill recognises ("company" was).
+            name="mm_leave_blank"
             tabIndex={-1}
             autoComplete="off"
+            data-1p-ignore
+            data-lpignore="true"
             value={honeypot}
             onChange={(e) => setHoneypot(e.target.value)}
           />
@@ -859,15 +829,12 @@ const CheckoutPage: React.FC = () => {
                       <h2 className="font-arvo font-bold text-brand-text text-lg mb-5">
                         Delivery Details
                       </h2>
-                      {gateError && (
-                        <p className="mb-4 font-poppins text-sm text-red-600">
-                          {gateError}
-                        </p>
-                      )}
                       <DeliveryStep
                         formData={formData}
-                        onChange={setFormData}
+                        onChange={updateFormData}
                         onContinue={handleContinueToPayment}
+                        isChecking={checking}
+                        error={gateError}
                       />
                     </>
                   )}

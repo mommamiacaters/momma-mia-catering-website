@@ -11,7 +11,10 @@ export function sanitizeEmail(value: string): string {
   return value.toLowerCase().trim();
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// As strict as the browser's own email check, plus a dot in the domain: a typo
+// like "juan@gmail..com" or "juan@gmail.com," means no confirmation email.
+const EMAIL_RE =
+  /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i;
 export function isValidEmail(value: string): boolean {
   return EMAIL_RE.test(value);
 }

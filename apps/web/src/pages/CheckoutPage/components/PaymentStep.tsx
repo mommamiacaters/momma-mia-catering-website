@@ -10,11 +10,23 @@ import {
   QrCode,
   CreditCard,
   Check,
+  Download,
 } from "lucide-react";
 import type { PaymentMethod, PaymentProof } from "../../../types";
 import { validatePaymentProof, fileToBase64 } from "../../../utils/validation";
 import { prepareImageForUpload, MAX_EDGE, isHeic } from "../../../services/imageUpload";
+import CopyButton from "../../../components/ui/CopyButton";
+import { pesoAmount } from "../../../constants/orders";
+import { useMediaQuery } from "../../../hooks/useMediaQuery";
 import { loadPayPal, PAYPAL_CLIENT_ID, type PayPalButtonsInstance } from "../../../lib/paypal";
+
+const QR_SRC = "/images/momma_mia_qr_code_payment.jpg";
+const QR_FILE_NAME = "momma-mia-payment-qr.jpg";
+
+/** iPadOS reports itself as a Mac, so touch points give it away. */
+const isIOS = () =>
+  /iP(hone|ad|od)/.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
 interface Props {
   subtotal: number;
@@ -67,6 +79,37 @@ const PaymentStep: React.FC<Props> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // On a phone the QR is on the very screen that would have to scan it, so the
+  // customer saves it and picks it from their gallery inside the bank app.
+  const isTouch = useMediaQuery("(pointer: coarse)");
+  const [qrFile, setQrFile] = useState<File | null>(null);
+  const [qrSaveFailed, setQrSaveFailed] = useState(false);
+  useEffect(() => {
+    if (!isIOS()) return;
+    let active = true;
+    // Ready before the tap: Safari only opens the share sheet straight from one.
+    fetch(QR_SRC)
+      .then((res) => (res.ok ? res.blob() : Promise.reject(new Error(`QR ${res.status}`))))
+      .then((blob) => {
+        if (active) setQrFile(new File([blob], QR_FILE_NAME, { type: "image/jpeg" }));
+      })
+      .catch(() => undefined); // the plain download link below still works
+    return () => {
+      active = false;
+    };
+  }, []);
+  const handleSaveQr = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    // iOS only: its share sheet offers "Save Image" to Photos, while a download
+    // goes to Files, where bank apps don't look. Android's sheet has no save
+    // option and its downloads do reach the gallery, so it follows the link.
+    if (!qrFile || !navigator.canShare?.({ files: [qrFile] })) return;
+    e.preventDefault();
+    navigator.share({ files: [qrFile] }).catch((err: unknown) => {
+      // AbortError is the customer closing the sheet.
+      if (!(err instanceof DOMException && err.name === "AbortError")) setQrSaveFailed(true);
+    });
+  };
 
   // ── PayPal panel state ──
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -314,7 +357,7 @@ const PaymentStep: React.FC<Props> = ({
                 needs no extra card/border chrome of its own. */}
             <div className="mx-auto mb-3 w-full max-w-[260px]">
               <img
-                src="/images/momma_mia_qr_code_payment.jpg"
+                src={QR_SRC}
                 alt="Momma Mia InstaPay payment QR code (BPI)"
                 className="w-full h-auto rounded-xl shadow-sm"
                 onError={(e) => {
@@ -332,22 +375,52 @@ const PaymentStep: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="inline-block bg-brand-primary/10 text-brand-primary font-arvo font-bold text-lg px-4 py-1.5 rounded-full mb-4">
-              &#8369;{subtotal}
+            <div className="inline-block bg-brand-primary/10 text-brand-primary font-arvo font-bold text-lg px-4 py-1.5 rounded-full mb-3 tabular-nums">
+              {pesoAmount(subtotal)}
             </div>
+
+            <div className="mx-auto mb-5 flex max-w-xs flex-wrap justify-center gap-2">
+              <a
+                href={QR_SRC}
+                download={QR_FILE_NAME}
+                onClick={handleSaveQr}
+                className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-brand-primary px-4 font-poppins text-sm font-semibold text-white transition-[background-color,transform] hover:bg-brand-primary/90 active:scale-[0.96]"
+              >
+                <Download size={16} aria-hidden="true" />
+                Save QR
+              </a>
+              {/* Digits only: bank apps reject a pasted peso sign or comma. */}
+              <CopyButton
+                value={String(Math.round(subtotal * 100) / 100)}
+                label="Copy amount"
+                className="flex-1 whitespace-nowrap"
+              />
+            </div>
+            {qrSaveFailed && (
+              <p role="status" className="mb-4 font-poppins text-sm text-brand-text">
+                We couldn&rsquo;t save it here. Take a screenshot of the QR instead.
+              </p>
+            )}
 
             <ol className="text-left space-y-2 font-poppins text-sm text-brand-text/70 max-w-xs mx-auto">
               <li className="flex gap-2">
                 <span className="shrink-0 w-5 h-5 rounded-full bg-brand-primary text-white text-xs flex items-center justify-center font-semibold">
                   1
                 </span>
-                Open GCash, Maya, or your bank app
+                {isTouch
+                  ? "Save the QR code, or take a screenshot of it"
+                  : "Open GCash, Maya, or your bank app"}
               </li>
               <li className="flex gap-2">
                 <span className="shrink-0 w-5 h-5 rounded-full bg-brand-primary text-white text-xs flex items-center justify-center font-semibold">
                   2
                 </span>
-                Scan the QR code and pay &#8369;{subtotal}
+                <span>
+                  {isTouch
+                    ? "In GCash, Maya, or your bank app, choose to scan a QR, then upload the saved image. Pay "
+                    : "Scan the QR code and pay "}
+                  {pesoAmount(subtotal)}
+                </span>
               </li>
               <li className="flex gap-2">
                 <span className="shrink-0 w-5 h-5 rounded-full bg-brand-primary text-white text-xs flex items-center justify-center font-semibold">
@@ -373,6 +446,14 @@ const PaymentStep: React.FC<Props> = ({
               Required to confirm payment — we attach this to your order.
             </p>
 
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/heic"
+              onChange={handleFileSelect}
+              className="hidden"
+            />
+
             {paymentProof ? (
               <div className="border-2 border-green-300 bg-green-50 rounded-xl p-4 text-center">
                 <img
@@ -396,7 +477,9 @@ const PaymentStep: React.FC<Props> = ({
                 </button>
               </div>
             ) : (
-              <div
+              <button
+                type="button"
+                disabled={isProcessing}
                 onDragOver={(e) => {
                   e.preventDefault();
                   setIsDragOver(true);
@@ -404,39 +487,35 @@ const PaymentStep: React.FC<Props> = ({
                 onDragLeave={() => setIsDragOver(false)}
                 onDrop={handleDrop}
                 onClick={() => fileInputRef.current?.click()}
-                className={`border-2 border-dashed rounded-xl p-8 text-center cursor-pointer transition-all ${
+                className={`border-2 border-dashed rounded-xl w-full p-8 text-center cursor-pointer transition-all ${
                   isDragOver
                     ? "border-brand-primary bg-brand-primary/5 scale-[1.01]"
                     : "border-brand-divider hover:border-brand-primary/50 hover:bg-brand-secondary/50"
                 }`}
               >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/heic"
-                  onChange={handleFileSelect}
-                  className="hidden"
-                />
-
                 {isProcessing ? (
                   <Loader2 size={32} className="mx-auto text-brand-primary animate-spin mb-2" />
                 ) : (
-                  <div className="mx-auto w-12 h-12 rounded-full bg-brand-secondary flex items-center justify-center mb-3">
+                  <span className="mx-auto w-12 h-12 rounded-full bg-brand-secondary flex items-center justify-center mb-3">
                     {isDragOver ? (
                       <ImageIcon size={24} className="text-brand-primary" />
                     ) : (
                       <Upload size={24} className="text-brand-text/30" />
                     )}
-                  </div>
+                  </span>
                 )}
 
-                <p className="font-poppins text-sm font-medium text-brand-text mb-1">
-                  {isDragOver ? "Drop your screenshot here" : "Drag & drop your screenshot"}
-                </p>
-                <p className="font-poppins text-xs text-brand-text/40">
-                  or click to browse — JPEG, PNG, WebP (max 5MB)
-                </p>
-              </div>
+                <span className="block font-poppins text-sm font-medium text-brand-text mb-1">
+                  {isProcessing
+                    ? "Reading your screenshot\u2026"
+                    : isDragOver
+                      ? "Drop your screenshot here"
+                      : "Choose your screenshot"}
+                </span>
+                <span className="block font-poppins text-xs text-brand-text/40">
+                  {isTouch ? "" : "or drag it here. "}JPEG, PNG, or WebP, up to 5MB
+                </span>
+              </button>
             )}
 
             {fileError && (
@@ -452,7 +531,7 @@ const PaymentStep: React.FC<Props> = ({
         {!paymentProof && !error && (
           <p className="mt-6 flex items-center justify-center gap-1.5 font-poppins text-sm text-brand-text/50 text-center">
             <AlertCircle size={14} className="shrink-0" />
-            Upload your payment receipt to enable the order.
+            Add your payment receipt to submit the order.
           </p>
         )}
       </div>
@@ -467,7 +546,7 @@ const PaymentStep: React.FC<Props> = ({
           </p>
 
           <div className="inline-block bg-brand-primary/10 text-brand-primary font-arvo font-bold text-2xl px-5 py-2 rounded-full mb-6">
-            &#8369;{subtotal}
+            {pesoAmount(subtotal)}
           </div>
 
           <div className="min-h-[52px]">
@@ -525,7 +604,7 @@ const PaymentStep: React.FC<Props> = ({
       </div>
 
       {/* Errors from either path (parent submission error or PayPal's own) */}
-      {(paypalError || error) && (
+      {(method === "paypal" ? paypalError ?? error : error) && (
         <div role="alert" className="flex items-start gap-2 rounded-lg bg-red-50 p-3">
           <AlertCircle size={16} className="mt-0.5 shrink-0 text-red-500" />
           <p className="font-poppins text-sm text-red-600">
@@ -559,7 +638,7 @@ const PaymentStep: React.FC<Props> = ({
                 Submitting...
               </>
             ) : (
-              <>Submit Order &middot; &#8369;{subtotal}</>
+              <>Submit Order &middot; {pesoAmount(subtotal)}</>
             )}
           </button>
         )}
