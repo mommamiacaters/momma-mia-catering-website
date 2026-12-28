@@ -24,6 +24,22 @@ export default {
         '9xl': '110rem',  // 1760px
       },
       keyframes: {
+        // Used as `animate-[scale-in_…]` by the dish card's tick.
+        'scale-in': {
+          '0%': { opacity: '0', transform: 'scale(.6)' },
+          '100%': { opacity: '1', transform: 'scale(1)' },
+        },
+        // The bag count changed: one pop, one small overshoot.
+        'badge-pop': {
+          '0%': { transform: 'scale(.6)' },
+          '60%': { transform: 'scale(1.12)' },
+          '100%': { transform: 'scale(1)' },
+        },
+        // Draws an SVG stroke in. Needs pathLength="1" and strokeDasharray="1".
+        draw: {
+          '0%': { strokeDashoffset: '1' },
+          '100%': { strokeDashoffset: '0' },
+        },
         shimmer: {
           '0%': { transform: 'translateX(-100%)' },
           '100%': { transform: 'translateX(100%)' },
@@ -42,6 +58,10 @@ export default {
         },
       },
       animation: {
+        'badge-pop': 'badge-pop 280ms ease-out',
+        // The tick waits for the circle to close.
+        'draw-circle': 'draw 450ms ease-out both',
+        'draw-tick': 'draw 250ms ease-out 400ms both',
         shimmer: 'shimmer 1.5s infinite',
         'nudge-right': 'nudge-right 2s ease-in-out infinite',
         // No fill mode: the end state IS the natural state, and a filling
